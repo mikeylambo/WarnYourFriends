@@ -36,7 +36,7 @@ import { AWARD_BADGE, MOD_ART, OUTFIT_ART } from './unlockArt';
 import { PlayLog, appendLog, exportLog, type PlayEntry } from './playlog';
 import { readFlags } from './debug';
 import { dailyDay, dailySeed, encodeInputs, type BoardMode, type Submission } from './leaderboard/verify';
-import { boardReachable, mountBoard, nextRanked, onRankChange, prefetchSeed, takeSeed, ticketFresh } from './leaderboardClient';
+import { boardReachable, mountBoard, onRankChange, prefetchSeed, takeSeed, ticketFresh } from './leaderboardClient';
 import { Onboarding, type PromptId } from './onboarding';
 import { AWARDS, loadProfile, modUnlocked, storyAskOffer, outfitUnlocked, record, rewardLine, saveProfile, upgradePool, type Award } from './awards';
 import { GAME_SPEEDS, HUD_SIZES, loadSettings, saveSettings } from './settings';
@@ -2977,9 +2977,7 @@ async function renderMenuCard() {
     best?.runs ? `<div class="mc-row"><small>STORIES FINISHED</small><b>${best.runsWon ?? 0}<span>/${best.runs}</span></b></div>` : '',
   ].join('');
   const nx = next ? `<div class="mc-next"><small>NEXT AWARD</small><b>${esc(next.a.title)}</b><span>${esc(next.a.how)} · ${next.have.toLocaleString()}/${next.a.n.toLocaleString()}${rewardLine(next.a) ? ` · ${esc(rewardLine(next.a))}` : ''}</span><i style="--p:${((next.have / next.a.n) * 100).toFixed(0)}%"></i></div>` : `<div class="mc-next"><small>AWARDS</small><b>Every award won</b></div>`;
-  const rs = nextRanked('run');
-  const rk = rs === 'checking' ? `<div class="mc-rank"><b>CHECKING THE BOARD…</b></div>` : rs === 'ranked' ? `<div class="mc-rank on"><b>RANKED</b><span>Scores go on the board</span></div>` : `<div class="mc-rank"><b>UNRANKED</b><span>Can’t reach the board, so scores stay off it (Daily still counts once it’s back)</span></div>`;
-  el.innerHTML = (rows ? `<div class="mc-rows">${rows}</div>${nx}` : nx) + rk;
+  el.innerHTML = (rows ? `<div class="mc-rows">${rows}</div>${nx}` : nx);
 }
 onRankChange(() => void renderMenuCard());
 

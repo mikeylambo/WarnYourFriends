@@ -10,6 +10,8 @@ export type LandmarkKind = 'toll' | 'foodtrucks' | 'works' | 'jam';
 /** A prop in a lane, in track space: `s` along the road, `d` across it from the left edge. */
 export interface Prop {
   id: number;
+  /** Shoved sideways by the giant while he reeled (2026-11-30): its view follows `d` from then on. */
+  shoved?: boolean;
   kind: PropKind;
   cls: MassClass;
   mat: Material;

@@ -515,6 +515,15 @@ export class HighwayView {
       g.position.set(this.pos.x, 0, this.pos.z);
       g.rotation.y = -track.headingAt(p.s) + (p.oncoming ? Math.PI : 0);
     }
+    // Parked cars the giant shoved clear while reeling: their view follows the sim's new spot.
+    for (const p of track.propsBetween(this.sim.giant.s - 20, this.sim.giant.s + 20)) {
+      if (!p.shoved || p.mover || !p.alive) continue;
+      const v = this.propViews.get(p.id);
+      if (!v) continue;
+      track.posAt(p.s, p.d, this.pos);
+      v.position.x = this.pos.x;
+      v.position.z = this.pos.z;
+    }
     // Lane-changers (2026-11-24): follow the sim across, the blinker on the side it's going, a little steer into it.
     const blink = Math.sin(performance.now() / 120) > 0;
     for (const p of track.shifters) {

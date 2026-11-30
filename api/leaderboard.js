@@ -319,6 +319,10 @@ var TUNING = {
     knockClearPast: 1
   },
   collision: {
+    /** A car he's inside while reeling is shoved this far past his body (m), never ghosted through (2026-11-30). */
+    shoveMargin: 0.05,
+    /** ...but never shoved farther than this (m): beyond it, the old rule (it crumbles) keeps him moving (Law 1). */
+    shoveMax: 2.5,
     /** Rampage crush reach (m, from his centre): his drawn body at Rampage size; a lane is 4m, a car in the next lane starts 3m out, so it never reaches across. */
     rampageReach: 2.4,
     /** Light things (yellow-ringed smashables, Scoops) break within this reach at any gear: his feet and shins, not just the hit-box. */
@@ -1015,7 +1019,9 @@ var TUNING = {
       drops: 6,
       dropEvery: 0.9,
       dropLead: 1.2,
-      leaveSpeed: 8
+      leaveSpeed: 8,
+      /** It looks this far ahead in its lane for something to steer round, or stop short of (m): never drives through a parked van (Mike, 2026-11-30). */
+      yieldLook: 14
     },
     /**
      * Caught (Mike, 2026-11-16: "the run doesn't end when police catch up"). Every segment, no Heat gate: while he
@@ -3132,6 +3138,21 @@ var Pursuit = class {
     } else if (u.phase === "act") {
       u.speed = g.speed + (onScreen - ahead) * 1.2;
     } else u.speed += C.leaveSpeed * dt;
+    {
+      const blockedAt = (lane) => {
+        const lc = track.laneCenter(lane);
+        let near = Infinity;
+        for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + C.yieldLook))
+          if (p.alive && p.kind !== "scoop" && Math.abs(p.d - lc) < p.hw + u.hw && p.s - p.hl - (u.s + u.hl) > -u.hl * 2) near = Math.min(near, p.s - p.hl - (u.s + u.hl));
+        return near;
+      };
+      const gap = blockedAt(u.lane);
+      if (gap < C.yieldLook && Math.abs(u.d - track.laneCenter(u.lane)) < 0.3) {
+        const side = [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2);
+        if (side !== void 0) u.lane = side;
+        else u.speed = Math.min(u.speed, Math.max(0, gap - 1) / Math.max(dt, 1e-3) * 0.25);
+      }
+    }
     u.s += u.speed * dt;
     this.carrierSteer(u, dt);
     {
@@ -4957,7 +4978,10 @@ var Sim = class {
       if (unit) p.hit = true;
       if (p.mover) p.mover.v = 0;
       p.judged = true;
-      if (g.stumble > 0 || g.move === "knock") continue;
+      if (g.stumble > 0 || g.move === "knock") {
+        if (!unit && p.cls !== "immovable") this.shoveClear(p, r);
+        continue;
+      }
       g.speed = Math.max(TUNING.giant.speedFloor, g.speed * TUNING.collision.bounceSpeedKeep);
       g.stumble = TUNING.tierDrop.stumbleTime;
       g.tierTimer = 0;
@@ -4965,6 +4989,10 @@ var Sim = class {
       const toLane = this.knockLane(p);
       this.hit("impact");
       if (toLane === g.lane && !unit && p.cls !== "immovable" && g.move !== "change") {
+        if (this.shoveClear(p, r)) {
+          this.emit({ type: "bounce", propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
+          continue;
+        }
         p.alive = false;
         this.emit({ type: "bounce", propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
         this.emit({ type: "smash", propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, across: false, speed: g.speed });
@@ -4973,6 +5001,21 @@ var Sim = class {
       this.beginMove("knock", toLane, TUNING.lanes.knockbackTime);
       this.emit({ type: "bounce", propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
     }
+  }
+  /** Shove a vehicle he's inside sideways, just clear of his body, if that spot is on the road and free. */
+  shoveClear(p, r) {
+    const g = this.giant;
+    const dir = p.d >= g.d ? 1 : -1;
+    const to = g.d + dir * (r + p.hw + TUNING.collision.shoveMargin);
+    if (Math.abs(to - p.d) > TUNING.collision.shoveMax) return false;
+    const lane = Math.round(to / TUNING.lanes.width - 0.5);
+    if (!this.track.laneUsable(lane, p.s)) return false;
+    const free = !this.track.propsBetween(p.s - p.hl - 6, p.s + p.hl + 6).some((q) => q !== p && q.alive && q.kind !== "scoop" && Math.abs(q.s - p.s) < q.hl + p.hl && Math.abs(q.d - to) < q.hw + p.hw);
+    if (!free) return false;
+    p.d = to;
+    p.shoved = true;
+    if (p.mover) p.mover.v = 0;
+    return true;
   }
   /** Where an unsmashable hit sends the giant: the previous lane, else the nearest clear one. */
   knockLane(p) {

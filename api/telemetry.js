@@ -319,6 +319,10 @@ var TUNING = {
     knockClearPast: 1
   },
   collision: {
+    /** A car he's inside while reeling is shoved this far past his body (m), never ghosted through (2026-11-30). */
+    shoveMargin: 0.05,
+    /** ...but never shoved farther than this (m): beyond it, the old rule (it crumbles) keeps him moving (Law 1). */
+    shoveMax: 2.5,
     /** Rampage crush reach (m, from his centre): his drawn body at Rampage size; a lane is 4m, a car in the next lane starts 3m out, so it never reaches across. */
     rampageReach: 2.4,
     /** Light things (yellow-ringed smashables, Scoops) break within this reach at any gear: his feet and shins, not just the hit-box. */
@@ -1015,7 +1019,9 @@ var TUNING = {
       drops: 6,
       dropEvery: 0.9,
       dropLead: 1.2,
-      leaveSpeed: 8
+      leaveSpeed: 8,
+      /** It looks this far ahead in its lane for something to steer round, or stop short of (m): never drives through a parked van (Mike, 2026-11-30). */
+      yieldLook: 14
     },
     /**
      * Caught (Mike, 2026-11-16: "the run doesn't end when police catch up"). Every segment, no Heat gate: while he

@@ -582,6 +582,23 @@ export class Pursuit {
       // ... then hold station near the top of the frame while it sheds its load.
       u.speed = g.speed + (onScreen - ahead) * 1.2;
     } else u.speed += C.leaveSpeed * dt;
+    // Something in its lane just ahead, inside his frame (a parked van, a stalled car): it changes lanes round it,
+    // and if no lane beside is clear it brakes to a stop short of it. It never drives through (Mike, 2026-11-30).
+    {
+      const blockedAt = (lane: number) => {
+        const lc = track.laneCenter(lane);
+        let near = Infinity;
+        for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + C.yieldLook))
+          if (p.alive && p.kind !== 'scoop' && Math.abs(p.d - lc) < p.hw + u.hw && p.s - p.hl - (u.s + u.hl) > -u.hl * 2) near = Math.min(near, p.s - p.hl - (u.s + u.hl));
+        return near;
+      };
+      const gap = blockedAt(u.lane);
+      if (gap < C.yieldLook && Math.abs(u.d - track.laneCenter(u.lane)) < 0.3) {
+        const side = [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2);
+        if (side !== undefined) u.lane = side;
+        else u.speed = Math.min(u.speed, Math.max(0, gap - 1) / Math.max(dt, 1e-3) * 0.25);
+      }
+    }
     u.s += u.speed * dt;
     this.carrierSteer(u, dt);
     // Its lane ahead of it clears as it goes, but only out of his frame (nothing pops in view). Anything that reaches

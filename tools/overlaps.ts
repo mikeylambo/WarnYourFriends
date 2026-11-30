@@ -12,13 +12,28 @@ type Box = { tag: string; s: number; d: number; hl: number; hw: number; moving: 
 const pairs = new Map<string, number>();
 let frames = 0, bad = 0;
 for (let seed = 3000; seed < 3000 + N; seed++) {
-  const sim = new Sim({ seed, growth: true });
+  const sim = new Sim({ seed, growth: true, ...(process.env.ENDLESS ? { endless: true } : {}) });
   const bot = new Bot(sim);
   for (let i = 0; i < 60 * 420 && sim.live; i++) {
-    sim.step(bot.input());
+    const inp = bot.input();
+    // SLOPPY=1: a careless player, a random lane change now and then on top of the bot (hits things).
+    if (process.env.SLOPPY && i % 40 === 0) inp.lane = ((i * 7919 + seed) % 3) - 1;
+    sim.step(inp);
     if (i % 6) continue;
     frames++;
     const g = sim.giant;
+    // The giant inside a vehicle he can't smash, outside Rampage (it reads as running through it).
+    if (g.air <= 0 && !sim.inRampage) {
+      const r = sim.radius();
+      const solid = [...sim.track.propsBetween(g.s - r - 6, g.s + r + 6).filter((p) => p.alive && VEH.has(p.kind)), ...sim.pursuit.solidBetween(g.s - r - 6, g.s + r + 6)];
+      for (const p of solid) {
+        const ds = g.s - Math.max(p.s - p.hl, Math.min(g.s, p.s + p.hl)), dd = g.d - Math.max(p.d - p.hw, Math.min(g.d, p.d + p.hw));
+        if (ds * ds + dd * dd < (r * 0.6) ** 2) {
+          const k = `GIANT inside ${(p as { unit?: string }).unit ?? p.kind} [${g.stumble > 0 ? 'stumble' : g.move}]`;
+          pairs.set(k, (pairs.get(k) ?? 0) + 1);
+        }
+      }
+    }
     const boxes: Box[] = [];
     for (const p of sim.track.propsBetween(g.s - 40, g.s + 120)) if (p.alive && VEH.has(p.kind)) boxes.push({ tag: (p.mover ? (p.oncoming ? 'oncoming ' : 'mover ') : 'parked ') + p.kind, s: p.s, d: p.d, hl: p.hl, hw: p.hw, moving: !!p.mover?.active });
     for (const u of sim.pursuit.units) if (u.alive && u.unit !== 'chopper' && u.unit !== 'spike' && Math.abs(u.s - g.s) < 120) boxes.push({ tag: 'police ' + u.unit, s: u.s, d: u.d, hl: u.hl, hw: u.hw, moving: true });

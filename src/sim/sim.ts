@@ -1268,7 +1268,12 @@ export class Sim {
       if (unit) (p as Unit).hit = true;
       if (p.mover) p.mover.v = 0; // moving traffic he runs into stops dead (no pushing into him every frame)
       p.judged = true; // touched it: never a dodge
-      if (g.stumble > 0 || g.move === 'knock') continue; // already reeling: no double penalty
+      if (g.stumble > 0 || g.move === 'knock') {
+        // Already reeling: no double penalty, but he never ghosts through a car outside Rampage either
+        // (Mike, 2026-11-30): a car he's inside is shoved clear sideways, as a brushed car.
+        if (!unit && p.cls !== 'immovable') this.shoveClear(p, r);
+        continue;
+      }
 
       // −1 tier, 0.3s stumble, knocked back to the previous lane (v0.3).
       g.speed = Math.max(TUNING.giant.speedFloor, g.speed * TUNING.collision.bounceSpeedKeep);
@@ -1280,6 +1285,11 @@ export class Sim {
       // Nowhere to be knocked to (something unbreakable either side) and it isn't unbreakable itself: he
       // stumbles through it instead of bouncing in place against it for good (Law 1: he never stops).
       if (toLane === g.lane && !unit && p.cls !== 'immovable' && g.move !== 'change') {
+        // Shove it clear sideways if there's room (he never runs through a car outside Rampage); else it crumbles.
+        if (this.shoveClear(p, r)) {
+          this.emit({ type: 'bounce', propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
+          continue;
+        }
         p.alive = false;
         this.emit({ type: 'bounce', propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
         this.emit({ type: 'smash', propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, across: false, speed: g.speed });
@@ -1288,6 +1298,22 @@ export class Sim {
       this.beginMove('knock', toLane, TUNING.lanes.knockbackTime);
       this.emit({ type: 'bounce', propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
     }
+  }
+
+  /** Shove a vehicle he's inside sideways, just clear of his body, if that spot is on the road and free. */
+  private shoveClear(p: Prop, r: number): boolean {
+    const g = this.giant;
+    const dir = p.d >= g.d ? 1 : -1;
+    const to = g.d + dir * (r + p.hw + TUNING.collision.shoveMargin);
+    if (Math.abs(to - p.d) > TUNING.collision.shoveMax) return false;
+    const lane = Math.round(to / TUNING.lanes.width - 0.5);
+    if (!this.track.laneUsable(lane, p.s)) return false;
+    const free = !this.track.propsBetween(p.s - p.hl - 6, p.s + p.hl + 6).some((q) => q !== p && q.alive && q.kind !== 'scoop' && Math.abs(q.s - p.s) < q.hl + p.hl && Math.abs(q.d - to) < q.hw + p.hw);
+    if (!free) return false;
+    p.d = to;
+    p.shoved = true;
+    if (p.mover) p.mover.v = 0;
+    return true;
   }
 
   /** Where an unsmashable hit sends the giant: the previous lane, else the nearest clear one. */

@@ -404,6 +404,10 @@ export const TUNING = {
   },
 
   collision: {
+    /** A car he's inside while reeling is shoved this far past his body (m), never ghosted through (2026-11-30). */
+    shoveMargin: 0.05,
+    /** ...but never shoved farther than this (m): beyond it, the old rule (it crumbles) keeps him moving (Law 1). */
+    shoveMax: 2.5,
     /** Rampage crush reach (m, from his centre): his drawn body at Rampage size; a lane is 4m, a car in the next lane starts 3m out, so it never reaches across. */
     rampageReach: 2.4,
     /** Light things (yellow-ringed smashables, Scoops) break within this reach at any gear: his feet and shins, not just the hit-box. */
@@ -1038,7 +1042,7 @@ export const TUNING = {
      * stalled cars, one every `dropEvery` s, into its lane or the next; never a drop he couldn't see coming
      * (`dropLead` s), never one that closes the last open lane. Heavy: Rampage (or a Stride Shoulder Check) smashes the carrier itself.
      */
-    carrier: { /** Its lane is cleared this far ahead when it spawns (m); after that it clears its lane as it goes, off frame (offFrame). */ clearAhead: 200, /** A leaving carrier clears its lane only this far ahead of him (m: out of the frame). */ offFrame: 70, /** Safety net: seconds it holds station before it leaves, whatever it dropped (its drops take ~5s). */ actMax: 12, firstAt: 30, every: [40, 60] as [number, number], cruiseFactor: 0.62, tellAhead: 1.9, tellMin: 25, tellMax: 28, firstDrop: 0.8, drops: 6, dropEvery: 0.9, dropLead: 1.2, leaveSpeed: 8 },
+    carrier: { /** Its lane is cleared this far ahead when it spawns (m); after that it clears its lane as it goes, off frame (offFrame). */ clearAhead: 200, /** A leaving carrier clears its lane only this far ahead of him (m: out of the frame). */ offFrame: 70, /** Safety net: seconds it holds station before it leaves, whatever it dropped (its drops take ~5s). */ actMax: 12, firstAt: 30, every: [40, 60] as [number, number], cruiseFactor: 0.62, tellAhead: 1.9, tellMin: 25, tellMax: 28, firstDrop: 0.8, drops: 6, dropEvery: 0.9, dropLead: 1.2, leaveSpeed: 8, /** It looks this far ahead in its lane for something to steer round, or stop short of (m): never drives through a parked van (Mike, 2026-11-30). */ yieldLook: 14 },
     /**
      * Caught (Mike, 2026-11-16: "the run doesn't end when police catch up"). Every segment, no Heat gate: while he
      * crawls under `below` m/s (braking; Jog's top is 6), any cruiser within `from` m behind pulls up to `gap` m off
