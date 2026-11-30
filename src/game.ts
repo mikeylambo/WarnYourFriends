@@ -1922,6 +1922,24 @@ function mountClip() {
   if (!fig || !recapClip || fig.querySelector('video')) return;
   const v = document.createElement('video');
   Object.assign(v, { src: recapClip, muted: true, playsInline: true, loop: true });
+  // A recorded WebM has no duration in its header, so Chrome can't loop it cleanly and the clip freezes (Mike,
+  // 2026-11-30). Seek far past the end once to make the browser find the duration, then loop by hand, and a
+  // watchdog restarts it if the picture stops moving.
+  v.addEventListener('loadedmetadata', () => {
+    if (v.duration === Infinity || Number.isNaN(v.duration)) {
+      v.currentTime = 1e9;
+      v.addEventListener('timeupdate', () => { v.currentTime = 0; void v.play().catch(() => {}); }, { once: true });
+    }
+  });
+  v.addEventListener('ended', () => { v.currentTime = 0; void v.play().catch(() => {}); });
+  let lastT = -1, still = 0;
+  const watch = window.setInterval(() => {
+    if (!v.isConnected) return window.clearInterval(watch);
+    if (v.paused || document.hidden) return;
+    still = v.currentTime === lastT ? still + 1 : 0;
+    lastT = v.currentTime;
+    if (still >= 2) { still = 0; v.currentTime = 0; void v.play().catch(() => {}); }
+  }, 500);
   fig.prepend(v);
   fig.classList.add('clip');
   fig.classList.remove('still');
@@ -2330,8 +2348,12 @@ function adaptResolution(fps: number) {
   resize();
 }
 
+/** The size the canvas was last laid out at: a rotation can report the old size on its resize event (Mike, 2026-11-30: squashed picture after turning the phone), so the frame loop re-checks it. */
+let sizedW = 0, sizedH = 0;
 function resize() {
   pausedDrawn = false;
+  // The recap clip is one size end to end: a resize mid-recording would squash it, so that clip is dropped (the still stands).
+  if (clipRec && (sizedW || sizedH) && (window.innerWidth !== sizedW || window.innerHeight !== sizedH)) dropClip();
   // HUD scale (Direction B): the top-of-screen pieces are drawn for 1280×720 and zoomed by this.
   // Accessibility: HUD Size scales it up (Settings), within what still fits beside the road.
   const hs = Math.max(TUNING.hud.minScale, Math.min(TUNING.hud.maxScale, Math.min(window.innerWidth / 1280, window.innerHeight / 720))) * settings.hudSize;
@@ -2341,8 +2363,12 @@ function resize() {
   renderer.setSize(w, h, false);
   composer?.c.setSize(w, h);
   rig.resize(w, h);
+  sizedW = w;
+  sizedH = h;
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => { resize(); window.setTimeout(resize, 250); window.setTimeout(resize, 700); });
+window.visualViewport?.addEventListener('resize', resize);
 resize();
 
 enterAttract();
@@ -2536,6 +2562,7 @@ let last = performance.now();
 
 function frame(now: number) {
   requestAnimationFrame(frame);
+  if (window.innerWidth !== sizedW || window.innerHeight !== sizedH) resize(); // a rotation's late size
   const realDt = Math.min(0.1, (now - last) / 1000);
   last = now;
 
