@@ -147,6 +147,29 @@ export const TUNING = {
     /** Endless: the audience drain grows by its base rate every this many seconds (×2 at 2 min, ×3 at 4). */
     endlessRamp: 120,
     /**
+     * Endless producer's asks (Mike, 2026-11-30: "got bored at ~2:30"): one timed ask at a time, the first at
+     * `firstAt` s, the next `every` s after the last ends. Landing one banks `reward` points and lifts the
+     * audience by `ratings` (it keeps the run alive, so the asks are worth chasing). `zone`: only offered there.
+     * `cleanFor` lands when its time runs out without a hit.
+     */
+    endlessAsks: {
+      firstAt: 20,
+      every: 12,
+      reward: 3000,
+      ratings: 15,
+      pool: [
+        { id: 'e-scoops', kind: 'scoops', n: 2, secs: 35, text: 'Grab {n} Water Bottles' },
+        { id: 'e-near', kind: 'nearMiss', n: 5, secs: 25, text: '{n} near misses' },
+        { id: 'e-rampage', kind: 'rampage', n: 1, secs: 40, text: 'Go Rampage' },
+        { id: 'e-rampsmash', kind: 'rampsmash', n: 8, secs: 45, text: 'Smash {n} things in one Rampage' },
+        { id: 'e-chain', kind: 'chain', n: 8, secs: 30, text: 'Combo {n} stunts' },
+        { id: 'e-crash', kind: 'crash', n: 1, secs: 40, text: 'Get a police car to crash' },
+        { id: 'e-clean', kind: 'cleanFor', n: 1, secs: 20, text: 'No hits for {t} seconds' },
+        { id: 'e-bridge', kind: 'bridge', n: 4, secs: 30, text: 'Smash {n} things on the bridge', zone: 'bridge' },
+        { id: 'e-tunnel', kind: 'tunnel', n: 3, secs: 30, text: 'Smash {n} things in the tunnel', zone: 'tunnel' },
+      ] as { id: string; kind: string; n: number; secs: number; text: string; zone?: string }[],
+    },
+    /**
      * The story run (Mike, 2026-11-18: "an authored run through the different districts... with an end"; one unbroken
      * run). Five districts in order, each its own road (lane count by zone), name and chunk level; the sign-off ramp is
      * at the end of the last. `segments` are 40m road segments (~2.3s each at Stride with some sprint). The chopper's

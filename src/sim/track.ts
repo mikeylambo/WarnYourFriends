@@ -140,11 +140,17 @@ export class Track {
   /** First broadcast ever: the next chunk is the teaching opening (once). */
   private tutorial = false;
 
+  /** Endless: the districts loop instead of ending at a sign-off. */
+  private readonly endless: boolean;
+  /** Endless: laps of the district loop done (each adds a chunk level). */
+  lap = 0;
+
   /** Edition: × bulldozer and concrete chances. */
   private readonly hardMult: number;
 
   constructor(readonly seed: number, segment = 0, guided = false, hardMult = 1, endless = false) {
-    if (endless) this.district = -1;
+    // Endless (2026-11-30): the story's districts on a loop, a chunk level harder each lap (`lap`).
+    this.endless = endless;
     this.hardMult = hardMult;
     this.segmentNo = segment;
     this.hardFrom = guided ? TUNING.guided.clearFor : TUNING.props.immovableFrom;
@@ -267,6 +273,11 @@ export class Track {
         this.district++;
         this.nextZone = D[this.district].zone;
         this.zoneTarget = D[this.district].lanes ?? Z.lanes[this.nextZone];
+      } else if (this.endless) {
+        this.district = 0;
+        this.lap++;
+        this.nextZone = D[0].zone;
+        this.zoneTarget = D[0].lanes ?? Z.lanes[this.nextZone];
       } else this.zoneLeft = 1e9;
     } else if (index >= T.runwaySegments && this.zoneLeft <= 0 && !this.nextZone) {
       const options = (Object.keys(Z.lanes) as ZoneKind[]).filter((z) => z !== this.zone && !(nearReserve && (z === 'tunnel' || z === 'bridge')));
@@ -287,7 +298,7 @@ export class Track {
         // The last district: the course (and the sign-off) ends where it does; keep that stretch ramp-friendly.
         if (d.oncoming) this.twoWay.push({ s0, s1: s0 + d.segments * T.segmentLength, split: d.oncoming, district: true });
         this.districtSpans.push({ k: this.district, s0, s1: s0 + d.segments * T.segmentLength });
-        if (this.district === D.length - 1) {
+        if (this.district === D.length - 1 && !this.endless) {
           this.courseEnd = s0 + d.segments * T.segmentLength;
           this.reserveExit(this.courseEnd - 420, this.courseEnd + 60);
         }
@@ -673,7 +684,7 @@ export class Track {
   allPeak = false;
 
   levelAt(s: number): number {
-    if (this.district >= 0) return Math.min(5, TUNING.proto.story.districts[Math.min(this.district, TUNING.proto.story.districts.length - 1)].level + this.levelBonus);
+    if (this.district >= 0) return Math.min(5, TUNING.proto.story.districts[Math.min(this.district, TUNING.proto.story.districts.length - 1)].level + this.levelBonus + this.lap);
     return Math.max(1, Math.min(5, 1 + this.levelBonus + this.segmentNo + Math.floor(s / TUNING.proto.levelEvery)));
   }
 

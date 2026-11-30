@@ -133,7 +133,8 @@ const asksList = asksEl.querySelector('ol') as HTMLElement;
 /** Draw the producer's asks (on a new broadcast and whenever one moves). */
 function renderAsks() {
   asksList.replaceChildren(
-    ...sim.asks.list.map((a) => {
+    // Endless: only the live (or just-finished) timed ask, with its clock.
+    ...(sim.endless ? sim.asks.list.slice(-1) : sim.asks.list).map((a) => {
       const li = document.createElement('li');
       li.className = a.done ? 'done' : a.failed ? 'failed' : '';
       li.dataset.id = a.id;
@@ -1667,6 +1668,11 @@ function present(e: SimEvent) {
       break;
     case 'ask': {
       renderAsks();
+      // Endless: a fresh timed ask comes up on the panel with a cue; a failed one shows its ✕ for a moment.
+      if (sim.endless && !e.done && (e.failed || e.progress === 0)) {
+        asksUntil = sim.time + TUNING.hud.asksFlash;
+        if (!e.failed) audio.chainEnd(2, false);
+      }
       if (e.done) {
         asksUntil = sim.time + TUNING.hud.asksFlash; // the panel comes back to show it landing
         audio.chainEnd(4, false);
@@ -3127,7 +3133,13 @@ function updateHud(dt: number) {
   }
   heatStars.forEach((el, i) => el.classList.toggle('on', i < sh.heat));
   // The asks: at the top of a segment and when one lands, then out of the way (HUD triage, 2026-11-17).
-  asksEl.classList.toggle('show', sim.live && sim.time < Math.max(asksUntil, TUNING.hud.asksIntro));
+  const liveAsk = sim.endless ? sim.asks.active : null;
+  asksEl.classList.toggle('show', sim.live && (!!liveAsk || sim.time < (sim.endless ? asksUntil : Math.max(asksUntil, TUNING.hud.asksIntro))));
+  if (liveAsk) {
+    const b = asksList.querySelector('b');
+    const left = Math.max(0, Math.ceil(liveAsk.deadline! - sim.time));
+    if (b) b.textContent = (liveAsk.n > 1 ? `${liveAsk.progress}/${liveAsk.n} · ` : '') + `${left}s`;
+  }
   // Phase 3: segment number and the ability chip (cooldown fills back up).
   segEl.hidden = !run;
   if (run) {

@@ -211,7 +211,7 @@ export class Sim {
     this.show.pinFillMult = this.modProduct('catch');
     if (TUNING.proto.on) this.show.ratings = this.show.peak = TUNING.proto.startRatings;
     if (this.edition.heat) this.show.heat = Math.min(5, this.show.heat + this.edition.heat);
-    this.asks = new Asks(opts.seed, opts.segment ?? 0, this.track, opts.asks);
+    this.asks = new Asks(opts.seed, opts.segment ?? 0, this.track, opts.asks, this.endless);
     const PV = TUNING.passives;
     if (this.upgrades.has('crowdPleaser')) this.show.rampageDecayMult = PV.crowdPleaserDecay;
     if (this.upgrades.has('slipstream')) {
@@ -343,6 +343,7 @@ export class Sim {
     this.stepExit();
     const outnumbered = this.pursuit.chasing >= TUNING.show.outnumberedAt;
     for (const a of this.asks.step(dt, this.giant.tier === TUNING.tiers.length - 1, this.events)) this.show.banked += a.reward;
+    for (const a of this.asks.tick(this.time, this.track.segmentAt(this.giant.s).zone, this.events)) this.landAsk(a.reward);
     const slipsBefore = this.show.netSlips;
     this.show.stepPin(dt, this.boxedIn(), this.caught(), this.giant.speed, this.events);
     if (this.show.netSlips > slipsBefore) {
@@ -413,11 +414,17 @@ export class Sim {
     this.emit(e);
   }
 
-  /** Count an event toward the producer's asks; a finished ask banks its reward into the score. */
+  /** An ask landed: bank its reward; in endless it also lifts the audience (it keeps the run alive). */
+  private landAsk(reward: number) {
+    this.show.banked += reward;
+    if (this.endless && !this.inRampage) this.show.ratings = Math.min(100, this.show.ratings + TUNING.proto.endlessAsks.ratings);
+  }
+
+    /** Count an event toward the producer's asks; a finished ask banks its reward into the score. */
   private observeAsks(e: SimEvent) {
     if (e.type !== 'signOff' && !this.live) return;
     const unit = e.type === 'smash' && e.propId >= 1_000_000 ? this.pursuit.units.find((u) => u.id === e.propId)?.unit ?? null : null;
-    for (const a of this.asks.observe(e, this.track.segmentAt(this.giant.s).zone, unit, this.events)) this.show.banked += a.reward;
+    for (const a of this.asks.observe(e, this.track.segmentAt(this.giant.s).zone, unit, this.events)) this.landAsk(a.reward);
     if (e.type === 'signOff') this.asks.finish(true, this.mods.length > 0, this.events);
   }
 

@@ -17,6 +17,9 @@ export interface Ask {
   done: boolean;
   /** Failed for good (e.g. "without a bounce" after a bounce). */
   failed: boolean;
+  /** Endless timed asks: sim time it runs out (s), and its full window (s). */
+  deadline?: number;
+  window?: number;
 }
 
 /**
@@ -34,8 +37,22 @@ export class Asks {
   private hitAny = false;
   private district = 0;
 
-  constructor(seed: number, segment: number, track: Track, chosen?: string[]) {
+  /** Endless (2026-11-30): one timed ask at a time, a fresh one every `proto.endlessAsks.every` s. */
+  private timed = false;
+  private rng: Rng;
+  private nextAt = 0;
+  private lastId = '';
+  private live = false;
+
+  constructor(seed: number, segment: number, track: Track, chosen?: string[], endless = false) {
     const A = TUNING.asks;
+    this.rng = new Rng((seed ^ 0x3e11) >>> 0);
+    if (endless) {
+      this.timed = true;
+      this.nextAt = TUNING.proto.endlessAsks.firstAt;
+      this.list = [];
+      return;
+    }
     if (chosen) {
       // Story asks, picked before going live (2026-11-19): no score, the unlock is the reward.
       this.list = chosen.flatMap((id) => {
@@ -77,6 +94,7 @@ export class Asks {
       out.push({ type: 'ask', id: a.id, progress: a.progress, n: a.n, done: false, failed: true, reward: 0 });
     }
   }
+
 
   /** Story asks: he's into district `k` (a clean district is done, a "before" deadline has passed). */
   enter(k: number, out: SimEvent[]) {
@@ -141,10 +159,53 @@ export class Asks {
         this.hitAny = true;
         this.fail('cleanRun', out);
         this.fail('cleanDistrict', out, (a) => a.district === this.district);
+        this.fail('cleanFor', out);
         break;
       case 'signOff': done.push(this.bump('clean', 1, out)); break;
     }
     return done.filter((a): a is Ask => a !== null);
+  }
+
+  /** The live timed ask (endless), if any. */
+  get active(): Ask | null {
+    const a = this.list[this.list.length - 1];
+    return a && a.deadline !== undefined && !a.done && !a.failed ? a : null;
+  }
+
+  /**
+   * Endless: run out the live ask (a "for N seconds" ask lands when time's up, the rest fail), and hand out the
+   * next one `every` s after the last ended. `zone` is the road he's on (place asks only where they can land).
+   * Returns the asks finished this tick.
+   */
+  tick(time: number, zone: string, out: SimEvent[]): Ask[] {
+    if (!this.timed) return [];
+    const E = TUNING.proto.endlessAsks;
+    const a = this.active;
+    // The live ask ended early (landed, or a hit broke a clean streak): the next one comes `every` s from now.
+    if (!a && this.live) {
+      this.live = false;
+      this.nextAt = time + E.every;
+    }
+    if (a) {
+      if (time < a.deadline!) return [];
+      if (a.kind === 'cleanFor') {
+        const f = this.bump('cleanFor', 1, out);
+        return f ? [f] : [];
+      }
+      this.fail(a.kind, out);
+      return [];
+    }
+    if (time < this.nextAt) return [];
+    const pool = E.pool.filter((p) => p.id !== this.lastId && (!p.zone || p.zone === zone));
+    if (!pool.length) return [];
+    const p = pool[this.rng.int(0, pool.length - 1)];
+    this.lastId = p.id;
+    this.rampSmashes = 0;
+    const ask: Ask = { id: `${p.id}#${this.list.length}`, kind: p.kind, text: p.text.replace('{n}', String(p.n)).replace('{t}', String(p.secs)), n: p.n, reward: E.reward, progress: 0, done: false, failed: false, deadline: time + p.secs, window: p.secs };
+    this.list.push(ask);
+    this.live = true;
+    out.push({ type: 'ask', id: ask.id, progress: 0, n: ask.n, done: false, failed: false, reward: 0 });
+    return [];
   }
 
   /** Per tick (kept for callers; the Rampage asks now count events). */

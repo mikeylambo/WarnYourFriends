@@ -61,6 +61,29 @@ var TUNING = {
     /** Endless: the audience drain grows by its base rate every this many seconds (×2 at 2 min, ×3 at 4). */
     endlessRamp: 120,
     /**
+     * Endless producer's asks (Mike, 2026-11-30: "got bored at ~2:30"): one timed ask at a time, the first at
+     * `firstAt` s, the next `every` s after the last ends. Landing one banks `reward` points and lifts the
+     * audience by `ratings` (it keeps the run alive, so the asks are worth chasing). `zone`: only offered there.
+     * `cleanFor` lands when its time runs out without a hit.
+     */
+    endlessAsks: {
+      firstAt: 20,
+      every: 12,
+      reward: 3e3,
+      ratings: 15,
+      pool: [
+        { id: "e-scoops", kind: "scoops", n: 2, secs: 35, text: "Grab {n} Water Bottles" },
+        { id: "e-near", kind: "nearMiss", n: 5, secs: 25, text: "{n} near misses" },
+        { id: "e-rampage", kind: "rampage", n: 1, secs: 40, text: "Go Rampage" },
+        { id: "e-rampsmash", kind: "rampsmash", n: 8, secs: 45, text: "Smash {n} things in one Rampage" },
+        { id: "e-chain", kind: "chain", n: 8, secs: 30, text: "Combo {n} stunts" },
+        { id: "e-crash", kind: "crash", n: 1, secs: 40, text: "Get a police car to crash" },
+        { id: "e-clean", kind: "cleanFor", n: 1, secs: 20, text: "No hits for {t} seconds" },
+        { id: "e-bridge", kind: "bridge", n: 4, secs: 30, text: "Smash {n} things on the bridge", zone: "bridge" },
+        { id: "e-tunnel", kind: "tunnel", n: 3, secs: 30, text: "Smash {n} things in the tunnel", zone: "tunnel" }
+      ]
+    },
+    /**
      * The story run (Mike, 2026-11-18: "an authored run through the different districts... with an end"; one unbroken
      * run). Five districts in order, each its own road (lane count by zone), name and chunk level; the sign-off ramp is
      * at the end of the last. `segments` are 40m road segments (~2.3s each at Stride with some sprint). The chopper's
@@ -1607,7 +1630,7 @@ var smoothstep = (t) => t * t * (3 - 2 * t);
 var Track = class {
   constructor(seed, segment = 0, guided = false, hardMult = 1, endless = false) {
     this.seed = seed;
-    if (endless) this.district = -1;
+    this.endless = endless;
     this.hardMult = hardMult;
     this.segmentNo = segment;
     this.hardFrom = guided ? TUNING.guided.clearFor : TUNING.props.immovableFrom;
@@ -1670,6 +1693,10 @@ var Track = class {
   hardFrom;
   /** First broadcast ever: the next chunk is the teaching opening (once). */
   tutorial = false;
+  /** Endless: the districts loop instead of ending at a sign-off. */
+  endless;
+  /** Endless: laps of the district loop done (each adds a chunk level). */
+  lap = 0;
   /** Edition: × bulldozer and concrete chances. */
   hardMult;
   get end() {
@@ -1756,6 +1783,11 @@ var Track = class {
         this.district++;
         this.nextZone = D[this.district].zone;
         this.zoneTarget = D[this.district].lanes ?? Z.lanes[this.nextZone];
+      } else if (this.endless) {
+        this.district = 0;
+        this.lap++;
+        this.nextZone = D[0].zone;
+        this.zoneTarget = D[0].lanes ?? Z.lanes[this.nextZone];
       } else this.zoneLeft = 1e9;
     } else if (index >= T.runwaySegments && this.zoneLeft <= 0 && !this.nextZone) {
       const options = Object.keys(Z.lanes).filter((z) => z !== this.zone && !(nearReserve && (z === "tunnel" || z === "bridge")));
@@ -1775,7 +1807,7 @@ var Track = class {
         this.zoneLeft = d.segments;
         if (d.oncoming) this.twoWay.push({ s0, s1: s0 + d.segments * T.segmentLength, split: d.oncoming, district: true });
         this.districtSpans.push({ k: this.district, s0, s1: s0 + d.segments * T.segmentLength });
-        if (this.district === D.length - 1) {
+        if (this.district === D.length - 1 && !this.endless) {
           this.courseEnd = s0 + d.segments * T.segmentLength;
           this.reserveExit(this.courseEnd - 420, this.courseEnd + 60);
         }
@@ -2116,7 +2148,7 @@ var Track = class {
   /** Heavy Load: every district takes only its top-level chunks (no breathers), like the finale. */
   allPeak = false;
   levelAt(s) {
-    if (this.district >= 0) return Math.min(5, TUNING.proto.story.districts[Math.min(this.district, TUNING.proto.story.districts.length - 1)].level + this.levelBonus);
+    if (this.district >= 0) return Math.min(5, TUNING.proto.story.districts[Math.min(this.district, TUNING.proto.story.districts.length - 1)].level + this.levelBonus + this.lap);
     return Math.max(1, Math.min(5, 1 + this.levelBonus + this.segmentNo + Math.floor(s / TUNING.proto.levelEvery)));
   }
   /**
@@ -3753,8 +3785,21 @@ var Asks = class {
   /** Story asks: any hit this run, and police crashes so far. */
   hitAny = false;
   district = 0;
-  constructor(seed, segment, track, chosen) {
+  /** Endless (2026-11-30): one timed ask at a time, a fresh one every `proto.endlessAsks.every` s. */
+  timed = false;
+  rng;
+  nextAt = 0;
+  lastId = "";
+  live = false;
+  constructor(seed, segment, track, chosen, endless = false) {
     const A2 = TUNING.asks;
+    this.rng = new Rng((seed ^ 15889) >>> 0);
+    if (endless) {
+      this.timed = true;
+      this.nextAt = TUNING.proto.endlessAsks.firstAt;
+      this.list = [];
+      return;
+    }
     if (chosen) {
       this.list = chosen.flatMap((id) => {
         const p = TUNING.proto.storyAsks.find((x) => x.id === id);
@@ -3867,12 +3912,52 @@ var Asks = class {
         this.hitAny = true;
         this.fail("cleanRun", out);
         this.fail("cleanDistrict", out, (a) => a.district === this.district);
+        this.fail("cleanFor", out);
         break;
       case "signOff":
         done.push(this.bump("clean", 1, out));
         break;
     }
     return done.filter((a) => a !== null);
+  }
+  /** The live timed ask (endless), if any. */
+  get active() {
+    const a = this.list[this.list.length - 1];
+    return a && a.deadline !== void 0 && !a.done && !a.failed ? a : null;
+  }
+  /**
+   * Endless: run out the live ask (a "for N seconds" ask lands when time's up, the rest fail), and hand out the
+   * next one `every` s after the last ended. `zone` is the road he's on (place asks only where they can land).
+   * Returns the asks finished this tick.
+   */
+  tick(time, zone, out) {
+    if (!this.timed) return [];
+    const E = TUNING.proto.endlessAsks;
+    const a = this.active;
+    if (!a && this.live) {
+      this.live = false;
+      this.nextAt = time + E.every;
+    }
+    if (a) {
+      if (time < a.deadline) return [];
+      if (a.kind === "cleanFor") {
+        const f = this.bump("cleanFor", 1, out);
+        return f ? [f] : [];
+      }
+      this.fail(a.kind, out);
+      return [];
+    }
+    if (time < this.nextAt) return [];
+    const pool = E.pool.filter((p2) => p2.id !== this.lastId && (!p2.zone || p2.zone === zone));
+    if (!pool.length) return [];
+    const p = pool[this.rng.int(0, pool.length - 1)];
+    this.lastId = p.id;
+    this.rampSmashes = 0;
+    const ask = { id: `${p.id}#${this.list.length}`, kind: p.kind, text: p.text.replace("{n}", String(p.n)).replace("{t}", String(p.secs)), n: p.n, reward: E.reward, progress: 0, done: false, failed: false, deadline: time + p.secs, window: p.secs };
+    this.list.push(ask);
+    this.live = true;
+    out.push({ type: "ask", id: ask.id, progress: 0, n: ask.n, done: false, failed: false, reward: 0 });
+    return [];
   }
   /** Per tick (kept for callers; the Rampage asks now count events). */
   step(_dt, _atRampage, _out) {
@@ -4031,7 +4116,7 @@ var Sim = class {
     this.show.pinFillMult = this.modProduct("catch");
     if (TUNING.proto.on) this.show.ratings = this.show.peak = TUNING.proto.startRatings;
     if (this.edition.heat) this.show.heat = Math.min(5, this.show.heat + this.edition.heat);
-    this.asks = new Asks(opts.seed, opts.segment ?? 0, this.track, opts.asks);
+    this.asks = new Asks(opts.seed, opts.segment ?? 0, this.track, opts.asks, this.endless);
     const PV = TUNING.passives;
     if (this.upgrades.has("crowdPleaser")) this.show.rampageDecayMult = PV.crowdPleaserDecay;
     if (this.upgrades.has("slipstream")) {
@@ -4153,6 +4238,7 @@ var Sim = class {
     this.stepExit();
     const outnumbered = this.pursuit.chasing >= TUNING.show.outnumberedAt;
     for (const a of this.asks.step(dt, this.giant.tier === TUNING.tiers.length - 1, this.events)) this.show.banked += a.reward;
+    for (const a of this.asks.tick(this.time, this.track.segmentAt(this.giant.s).zone, this.events)) this.landAsk(a.reward);
     const slipsBefore = this.show.netSlips;
     this.show.stepPin(dt, this.boxedIn(), this.caught(), this.giant.speed, this.events);
     if (this.show.netSlips > slipsBefore) {
@@ -4214,11 +4300,16 @@ var Sim = class {
   emitPublic(e) {
     this.emit(e);
   }
+  /** An ask landed: bank its reward; in endless it also lifts the audience (it keeps the run alive). */
+  landAsk(reward) {
+    this.show.banked += reward;
+    if (this.endless && !this.inRampage) this.show.ratings = Math.min(100, this.show.ratings + TUNING.proto.endlessAsks.ratings);
+  }
   /** Count an event toward the producer's asks; a finished ask banks its reward into the score. */
   observeAsks(e) {
     if (e.type !== "signOff" && !this.live) return;
     const unit = e.type === "smash" && e.propId >= 1e6 ? this.pursuit.units.find((u) => u.id === e.propId)?.unit ?? null : null;
-    for (const a of this.asks.observe(e, this.track.segmentAt(this.giant.s).zone, unit, this.events)) this.show.banked += a.reward;
+    for (const a of this.asks.observe(e, this.track.segmentAt(this.giant.s).zone, unit, this.events)) this.landAsk(a.reward);
     if (e.type === "signOff") this.asks.finish(true, this.mods.length > 0, this.events);
   }
   /** Spectacle: a stunt joins the chain (score; Ratings are separate). */
