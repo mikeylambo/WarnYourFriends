@@ -1365,6 +1365,8 @@ html.touch #pip, #pip, html.autoramp #pip { --pip-top: calc(var(--edge) + env(sa
   overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch;
 }
 #recap .card * { touch-action: pan-y; }
+/* The sticky row is the card's foot: no card padding under it, or the scrolled text shows below Back (2026-12-01). */
+#recap .card:has(> .row) { padding-bottom: 0; }
 #recap .card > .row { position: sticky; bottom: 0; z-index: 2; margin-bottom: 0; padding: 10px 0 14px; background: inherit; }
 #recap .card > .row::before { content: ''; position: absolute; left: 0; right: 0; top: -22px; height: 22px; background: linear-gradient(to bottom, transparent, var(--c-paper, #ece0c8)); pointer-events: none; }
 /* The shell's menu panels scroll by touch too (Settings ran past the bottom of a landscape phone). */
@@ -1372,7 +1374,7 @@ html.touch #pip, #pip, html.autoramp #pip { --pip-top: calc(var(--edge) + env(sa
 #ui .slu-panel * { touch-action: pan-y; }
 /* The shell's Back stays pinned to the bottom of its panel, so it's on screen however long the list (Settings on a
    landscape phone put it below the edge). */
-#ui .slu-panel .slu-back { position: sticky; bottom: 8px; z-index: 3; box-shadow: 0 -10px 18px rgba(10, 8, 20, 0.6); }
+#ui .slu-panel .slu-back { position: sticky; bottom: 8px; z-index: 3; width: 100%; text-align: left; background: rgb(7, 5, 13); box-shadow: 0 -10px 18px rgba(10, 8, 20, 0.6); } /* opaque: the list read through it (2026-12-01) */
 
 /* === Safe areas (iPhone with a Dynamic Island, landscape; tools/safe-area.mjs) =====================================
    The ticker and the lower third sit right on the home indicator's safe line, never under it (half the inset put the

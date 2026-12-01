@@ -50,6 +50,8 @@ const PROTO = !new URLSearchParams(location.search).has('classic');
 const PLAYTEST = new URLSearchParams(location.search).has('playtest');
 /** No brake in the pivot loop (TUNING.proto.noBrake): its prompts, hints and binds are hidden. */
 const NOBRAKE = PROTO && TUNING.proto.noBrake;
+/** A 0–1 volume as a percent label. */
+const pct = (v: unknown) => `${Math.round((typeof v === 'number' ? v : 1) * 100)}%`;
 if (PROTO) {
   enableProto();
   document.documentElement.classList.add('proto');
@@ -771,13 +773,19 @@ function openBriefing(goLive: boolean): Promise<void> {
   } else
     recapEl.innerHTML = `<div class="card briefing">
     <div class="kicker">HOW TO PLAY</div>
-    <ol class="steps">
+    <ol class="steps">${PROTO ? `
+      <li><b>Run.</b> He never stops. ${k('lanes')} change lanes${NOBRAKE ? '' : `, ${k('brake')} brake`}.</li>
+      <li><b>Dodge.</b> Weave through the traffic. Near misses and Water Bottles win the audience; hits lose it.</li>
+      <li><b>Rampage.</b> Full audience? ${settings.autoRampage ? 'It fires by itself' : `Press ${k('shoulder')}`}: for ${TUNING.rampage.duration} seconds he smashes everything, police and bulldozers too. Keep smashing to make it last.</li>
+      <li><b>Keep them watching.</b> Lose the whole audience and they cut to commercial.</li>
+      <li><b>Lose the police.</b> Slow down and they catch you. Boxed in? ${NOBRAKE ? '' : 'Brake out the back or '}Rampage through it.</li>
+      <li><b>Take the exit.</b> In Story, a ramp opens on the right after the fifth district. Be in the far-right lane.</li>` : `
       <li><b>Run.</b> He never stops. ${k('lanes')} change lanes, ${k('brake')} brake.</li>
       <li><b>Smash.</b> He flattens cars, carts and police cars. Bulldozers, armored trucks and a police car swerving into you don't break: go round. Concrete and yellow-roof police lines break only in Rampage. Hitting any of them costs Rampage meter.</li>
       <li><b>Rampage.</b> Smashes, near misses and combos fill the Rampage meter. When it's full, ${settings.autoRampage ? 'Rampage fires by itself' : `press ${k('shoulder')}`}: for 8 seconds he runs through everything, at double score. Keep smashing to make it last.</li>
       <li><b>Keep them watching.</b> Smashes, near misses and combos fill the audience bar. Empty, they cut to commercial.</li>
       <li><b>Lose the police.</b> Run a car beside you into whatever is in its lane. Slow down and they catch you: caught. Boxed in by the armored truck, brake out the back or Rampage through it.</li>
-      <li><b>Take the exit.</b> At ${clock} a ramp opens on the right. Be in the far-right lane when you reach it; miss it and coverage ends.</li>
+      <li><b>Take the exit.</b> At ${clock} a ramp opens on the right. Be in the far-right lane when you reach it; miss it and coverage ends.</li>`}
     </ol>
     <div class="row"><button class="go" id="brief-go">${goLive ? 'Go live' : 'Back'}</button></div>
   </div>`;
@@ -2133,9 +2141,12 @@ function endReplay() {
 let attract = false;
 let nextSeed: number | null = flags.seedFixed ? flags.seed : null;
 
+/** When the pause menu opened: the Esc that opened it must not also close it. */
+let pausedAt = 0;
 function setPaused(p: boolean) {
   if (!started || p === paused) return;
   paused = p;
+  if (p) pausedAt = performance.now();
   audio.setPaused(p);
   // Paused: the producer's asks come back up beside the pause menu (Mike, 2026-11-17).
   document.documentElement.classList.toggle('paused', p && !attract);
@@ -2414,6 +2425,9 @@ app = await createGameApp({
           { tab: 'controls', id: 'wyf-controls', label: 'Rebind Keys' },
           { tab: 'controls' as SettingsTab, id: 'wyf-tapzones', label: `Touch Lanes: ${settings.tapZones ? 'Tap Sides' : 'Swipe'}`, description: 'Tap Sides: tap the left or right half of the screen to change lanes' },
           ...(NOBRAKE ? [] : [{ tab: 'controls' as SettingsTab, id: 'wyf-brake', label: `Brake: ${settings.brakeToggle ? 'Toggle' : 'Hold'}`, description: 'Toggle: press once to brake, again to run' }]),
+          // Music and effects apart (2026-12-01, RC pass: only master was offered). Select lowers by 10%; 0% wraps to 100%.
+          { tab: 'audio', id: 'wyf-music', label: `Music: ${pct(app?.settings.get('musicVolume'))}`, description: 'Select to lower by 10%' },
+          { tab: 'audio', id: 'wyf-sfx', label: `Sound Effects: ${pct(app?.settings.get('sfxVolume'))}`, description: 'Select to lower by 10%' },
           { tab: 'display', id: 'wyf-hudsize', label: `HUD Size: ${Math.round(settings.hudSize * 100)}%` },
           { tab: 'display', id: 'wyf-colors', label: `HUD Colours: ${settings.hudColors === 'network' ? 'Network' : 'WYF 6'}`, description: 'The station\'s purple and cream, or network red, blue and white' },
           { tab: 'display', id: 'wyf-cuts', label: `Camera Cuts: ${onOff(settings.cameraCuts)}`, description: 'Off holds the Chase High shot' },
@@ -2432,6 +2446,12 @@ app = await createGameApp({
         if (id.startsWith('wyf-tab-')) {
           settingsTab = id.slice(8) as SettingsTab;
           return true; // the shell redraws Settings on the new tab
+        }
+        if ((id === 'wyf-music' || id === 'wyf-sfx') && app) {
+          const k = id === 'wyf-music' ? 'musicVolume' : 'sfxVolume';
+          const v = Math.round(((app.settings.get(k) as number) ?? 1) * 10);
+          await app.settings.patch({ [k]: (v <= 0 ? 10 : v - 1) / 10 });
+          return true;
         }
         if (id === 'wyf-howto') {
           await openBriefing(false);
@@ -2557,6 +2577,9 @@ function frame(now: number) {
   last = now;
 
   if (input.consumePause()) requestPause();
+  // Back (Esc, Backspace, pad B) on the pause menu resumes: the shell maps no Back for that screen (2026-12-01: Esc
+  // opened the pause menu but couldn't close it).
+  if (paused && app && performance.now() - pausedAt > 250 && app.shell.input.wasPressed('ui_back') && document.querySelector('#ui [data-screen-id="pause"]')) app.flow.onActivate('pause', 'resume');
   // Next camera angle from any device (Mike, 2026-11-24: keyboard had it, pad and touch didn't).
   if (input.consumeCamera() && started && !paused && !attract && !replay) setAngle(director.current + 1, director.side);
   touchUi.hidden = input.device !== 'touch' || attract || !sim.live;

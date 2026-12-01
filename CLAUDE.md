@@ -78,6 +78,7 @@ tools/story-balance.ts  Story balance: the bot plays N Story runs; finish rate, 
 tools/perf-draws.mjs    Draw-call budget: every WebGL draw per frame through a Story run (phone landscape); viewer video on vs off
 tools/chyron-census.ts  Chyron census: every headline that airs over N bot Story runs, by red label and line
 tools/overlaps.ts       Vehicle overlap census: every pair of vehicles whose footprints overlap, by kind (N Story runs; ENDLESS=1, SLOPPY=1)
+tools/rc-walk.mjs       RC walkthrough: every menu, a full Story run, replay, recap (desktop + phone landscape) → docs/evidence/rc/, all console errors
 tools/shots-endless.mjs Endless evidence: the timed ask on the panel with its clock, an ask landing (desktop, phone)
 tools/endless-check.ts  Endless: N bot runs; length, district laps, timed asks landed/missed by kind
 ```

@@ -152,6 +152,14 @@ try {
     if (!(await page.evaluate(() => window.__GAME.paused))) fail('Esc did not pause');
     else ok('Esc pauses');
     await page.screenshot({ path: 'test-results/e2e-paused.png' });
+    // Esc again closes the pause menu (2026-12-01: it opened it but couldn't close it).
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !window.__GAME.paused, null, { timeout: 1500 }).catch(() => {});
+    if (await page.evaluate(() => window.__GAME.paused)) fail('Esc did not close the pause menu');
+    else ok('Esc again resumes');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.__GAME.paused, null, { timeout: 1000 }).catch(() => {});
     if (problems.length) fail(`desktop boot problems:\n    ${problems.join('\n    ')}`);
     else ok('desktop: no failed requests, no page or console errors');
     await ctx.close();
