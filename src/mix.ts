@@ -6,6 +6,7 @@
  *   music.*  the run theme, title theme, busted and sign-off songs
  *   amb.*    the three sirens, the rotor at rest and at Rampage, how quiet a far cruiser's siren gets
  *   sfx.*    one trim per recorded sound
+ *   sting.*  one trim per synth sting (district card, landmark, missed exit, cruiser ram)
  * `src/mixPanel.ts` edits these live (M, with ?mix=1 or ?playtest=1), keeps changes in this browser, and exports
  * only the changed knobs as JSON; a pasted export becomes the new defaults below. Pure data, no DOM beyond
  * localStorage, so it is safe to import anywhere.
@@ -70,6 +71,9 @@ export const KNOBS: MixKnob[] = [
   knob('amb.rotorRest', 'Rotor at rest', 'Ambience', db(0.32)),
   knob('amb.rotorRampage', 'Rotor at Rampage', 'Ambience', db(0.44)),
 ];
+// Synth stings for moments that were silent (2026-12-01): one trim each, with a preview.
+for (const [k, label] of [['district', 'District card'], ['landmark', 'Landmark'], ['exitMissed', 'Missed exit'], ['ram', 'Cruiser ram']] as const)
+  KNOBS.push(knob(`sting.${k}`, label, 'Stings', 0, { min: -30, preview: `sting-${k}` }));
 for (const k of SFX_KINDS) {
   if (DEAD.includes(k)) continue;
   KNOBS.push(knob(`sfx.${k}`, k, SFX_GROUP[k] ?? 'Movement and impacts', 0, { min: -30, preview: PREVIEW[k] }));

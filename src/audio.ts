@@ -860,17 +860,18 @@ export class Audio {
   sting(kind: 'district' | 'landmark' | 'exitMissed' | 'ram') {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
+    const m = lin(`sting.${kind}`); // the mix panel's trim (Stings)
     if (kind === 'district') {
-      this.play('whoosh', 0.35, 0.8, 0.02);
-      for (const [i, f] of [392, 493.88, 587.33].entries()) this.tone(t + 0.08 + i * 0.07, 0.35, f, f, 0.045, 'sawtooth');
-      this.tone(t + 0.3, 0.6, 783.99, 783.99, 0.05, 'triangle');
+      this.play('whoosh', 0.35 * m, 0.8, 0.02);
+      for (const [i, f] of [392, 493.88, 587.33].entries()) this.tone(t + 0.08 + i * 0.07, 0.35, f, f, 0.045 * m, 'sawtooth');
+      this.tone(t + 0.3, 0.6, 783.99, 783.99, 0.05 * m, 'triangle');
     } else if (kind === 'landmark') {
-      this.tone(t, 0.25, 659.25, 659.25, 0.04, 'triangle');
-      this.tone(t + 0.12, 0.35, 987.77, 987.77, 0.04, 'triangle');
+      this.tone(t, 0.25, 659.25, 659.25, 0.04 * m, 'triangle');
+      this.tone(t + 0.12, 0.35, 987.77, 987.77, 0.04 * m, 'triangle');
     } else if (kind === 'exitMissed') {
-      this.tone(t, 0.5, 330, 150, 0.07, 'sawtooth');
-      this.tone(t + 0.25, 0.6, 247, 110, 0.06, 'sawtooth');
-    } else if (!this.play('scrape', 0.5, 1.35, 0.03)) this.tone(t, 0.3, 900, 600, 0.04, 'sawtooth');
+      this.tone(t, 0.5, 330, 150, 0.07 * m, 'sawtooth');
+      this.tone(t + 0.25, 0.6, 247, 110, 0.06 * m, 'sawtooth');
+    } else if (!this.play('scrape', 0.5 * m, 1.35, 0.03)) this.tone(t, 0.3, 900, 600, 0.04 * m, 'sawtooth');
   }
 
   breaking() {
@@ -1031,6 +1032,10 @@ export class Audio {
   preview(id: string) {
     if (!this.ready) return;
     switch (id) {
+      case 'sting-district': return this.sting('district');
+      case 'sting-landmark': return this.sting('landmark');
+      case 'sting-exitMissed': return this.sting('exitMissed');
+      case 'sting-ram': return this.sting('ram');
       case 'foot': return this.footfall(1);
       case 'smash-light': return this.smash('light');
       case 'smash-medium': return this.smash('medium');
