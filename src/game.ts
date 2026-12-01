@@ -156,7 +156,7 @@ const chainClock = chainEl.querySelector('.clock i') as HTMLElement;
 /** Spectacle stunt names on the combo counter (what just counted, so the player learns the menu). */
 /** Ability levels on cards and the chip. */
 const ROMAN = ['', 'I', 'II', 'III'];
-const STUNT_LABEL: Record<string, string> = { rival: 'RIVAL NEWS VAN', medium: 'SMASH', heavy: 'HEAVY SMASH', unit: 'POLICE CAR', policeCrash: 'POLICE CRASH', collateral: 'COLLATERAL', nearMiss: 'NEAR MISS', ramDodge: 'DODGED', lostTrack: 'SHOOK ONE', chopperShaken: 'LOST THE CHOPPER', leapLand: 'LANDING', breakawayLand: 'BREAKAWAY', scoop: 'WATER BOTTLE', target: 'TARGET' };
+const STUNT_LABEL: Record<string, string> = { rival: 'RIVAL VAN', unit: 'COP CAR', policeCrash: 'POLICE CRASH', nearMiss: 'NEAR MISS', ramDodge: 'DODGED', chopperShaken: 'LOST THE CHOPPER', scoop: 'BOTTLE', target: 'TARGET' }; // Minimal (Mike, 2026-11-30): routine smashes get no label, only the rare stunts do
 let chainResultT = 0;
 const gearPips = [...gearsEl.querySelectorAll('i')] as HTMLElement[];
 const gearName = gearsEl.querySelector('.nm') as HTMLElement;
@@ -1341,16 +1341,6 @@ function endBroadcast(how: 'signOff' | 'busted') {
   bot = null;
 }
 
-/** The stunt just before this chain event was a smash-across (for the counter's label). */
-function recentAcross(e: SimEvent): boolean {
-  const i = recentEvents.lastIndexOf(e);
-  for (let k = i - 1; k >= 0 && k >= i - 4; k--) {
-    const x = recentEvents[k];
-    if (x.type === 'smash') return x.across;
-  }
-  return false;
-}
-
 function present(e: SimEvent) {
   recentEvents.push(e);
   if (recentEvents.length > 64) recentEvents.shift();
@@ -1691,9 +1681,9 @@ function present(e: SimEvent) {
       chainEl.classList.add('on');
       chainEl.classList.remove('banked', 'dropped');
       chainMult.textContent = `×${e.mult}`;
-      chainStunt.textContent = STUNT_LABEL[e.cause] + ((e.cause === 'medium' || e.cause === 'heavy' || e.cause === 'unit') && recentAcross(e) ? ' · ACROSS' : '');
+      chainStunt.textContent = STUNT_LABEL[e.cause] ?? '';
       chainPts.textContent = Math.round(e.pending).toLocaleString();
-      chainCnt.textContent = e.count > 1 ? `${e.count} in a row` : '';
+      chainCnt.textContent = '';
       runStats.bestChain = Math.max(runStats.bestChain, e.count);
       audio.chainTick(e.mult);
       break;
@@ -1704,7 +1694,7 @@ function present(e: SimEvent) {
       // The result takes the counter's own lines: no extra row under it.
       chainPts.textContent = e.dropped ? chainPts.textContent : `+${e.points.toLocaleString()}`;
       chainStunt.textContent = e.dropped ? 'DROPPED' : 'BANKED';
-      chainCnt.textContent = e.count > 1 ? `${e.count} in a row` : '';
+      chainCnt.textContent = '';
       chainResultT = 1.4;
       if (e.count > 1 || !e.dropped) audio.chainEnd(e.mult, e.dropped);
       break;
