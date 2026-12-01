@@ -54,7 +54,7 @@ export class Input {
   private brakeLatch = false;
   /** Toggle mode with the brake latched on (the HUD shows BRAKE ON). */
   get brakeLatched(): boolean {
-    return this.brakeToggle && this.brakeLatch;
+    return this.brakeToggle && this.brakeLatch && !(TUNING.proto.on && TUNING.proto.noBrake); // no brake, no BRAKE ON
   }
   /** While rebinding a key, gameplay input is ignored. */
   capturing = false;

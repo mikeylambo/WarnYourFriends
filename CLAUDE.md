@@ -41,6 +41,7 @@ src/playlog.ts       playtest export: per-broadcast numbers kept locally, "Copy 
 src/main.ts          bootstrap: WebGL check, then loads game.ts; boot errors shown on screen
 src/game.ts          fixed-step loop, event presentation, window.__GAME
 tools/soak.ts        headless N-seed soak: sim + gait + camera invariants (cadence, foot slide, screen-up, cuts, framing)
+tools/soak-story.ts  Story soak under the shipping rules: never inside a vehicle outside Rampage, Law 1, vehicle overlap (in gates)
 tools/e2e-smoke.mjs  headless Chromium smoke against the production build (E2E_URL= for a deployed URL)
 tools/shots.mjs      evidence screenshots + silhouette numbers per angle and look
 tools/shots-phase2.mjs  Phase 2 evidence: tells, zones, exit, recap
@@ -80,6 +81,8 @@ tools/chyron-census.ts  Chyron census: every headline that airs over N bot Story
 tools/overlaps.ts       Vehicle overlap census: every pair of vehicles whose footprints overlap, by kind (N Story runs; ENDLESS=1, SLOPPY=1)
 tools/rc-walk.mjs       RC walkthrough: every menu, a full Story run, replay, recap (desktop + phone landscape) → docs/evidence/rc/, all console errors
 tools/pad-loop.mjs      Controller and touch parity: the whole loop with only a gamepad (Story, Daily) and only touch (Story)
+tools/ramp-census.ts    Contact census: vehicles surviving inside him in Rampage, or him inside one outside it (sloppy bot)
+tools/spike-census.ts   Spike fairness: strips that hit him, and whether a lane round them was open
 tools/shots-endless.mjs Endless evidence: the timed ask on the panel with its clock, an ask landing (desktop, phone)
 tools/endless-check.ts  Endless: N bot runs; length, district laps, timed asks landed/missed by kind
 ```

@@ -80,7 +80,39 @@ export class Pursuit {
   }
 
   /** Prototype: with `lanes` blocked at `at` too, is there still a line through from his lane? */
-  private fairWith(at: number, lanes: number[], L: number): boolean {
+  /**
+   * A spike strip across `lane` at `at` still leaves him a way past (Mike, 2026-12-01: on a two-lane road it unrolled
+   * beside a car: an unavoidable hit without Rampage. "The player should never feel cheated"). An oncoming lane with a
+   * car coming counts as closed.
+   */
+  private spikeFair(at: number, lane: number, self?: Unit): boolean {
+    const sim = this.sim;
+    const g = sim.giant;
+    const track = sim.track;
+    const L = track.lanesAt(at);
+    if (L < 2) return false;
+    const closed = [lane];
+    const tw = track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
+    if (tw) for (let l = 0; l < tw.split; l++) if (track.movers.some((m) => m.alive && m.oncoming && Math.abs(m.d - track.laneCenter(l)) < m.hw + 1 && m.s > g.s && m.s < at + TUNING.pursuit.spike.oncomingLook)) closed.push(l);
+    // Moving traffic beside the strip: where it'll be when he gets there, not where it is now.
+    const t = Math.max(0, (at - g.s) / Math.max(1, g.speed));
+    for (const m of track.movers) {
+      if (!m.alive || m.oncoming || !m.mover?.active) continue;
+      const ms = m.s + (m.mover.v ?? 0) * t;
+      if (Math.abs(ms - at) < m.hl + 4) closed.push(Math.max(0, Math.min(L - 1, Math.floor(m.d / TUNING.lanes.width))));
+    }
+    return this.fairWith(at, closed, L, self);
+  }
+
+  /** The lane to unroll a strip across at `at`: `prefer` if it's clear and fair, else the nearest that is; -1 if none. */
+  private spikeLane(at: number, prefer: number, self?: Unit): number {
+    const L = this.sim.track.lanesAt(at);
+    const order = Array.from({ length: L }, (_, l) => l).sort((a, b) => Math.abs(a - prefer) - Math.abs(b - prefer));
+    const tw = this.sim.track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
+    return order.find((l) => (!tw || l >= tw.split) && !this.propIn(l, at - 6, at + 6) && this.spikeFair(at, l, self)) ?? -1;
+  }
+
+  private fairWith(at: number, lanes: number[], L: number, ignore?: Unit): boolean {
     const sim = this.sim;
     const g = sim.giant;
     const W = TUNING.lanes.width;
@@ -93,7 +125,9 @@ export class Pursuit {
       else rows.push({ ds, blocked: new Set([l]) });
     };
     for (const p of sim.track.propsBetween(g.s + 2, at + 40)) if (p.alive && sim.rankOf(p) > rank) add(p.s, Math.max(0, Math.min(L - 1, Math.floor(p.d / W))));
-    for (const u of this.units) if (u.alive && u.unit !== 'chopper' && u.unit !== 'spike' && u.s > g.s + 2 && u.s < at + 40 && sim.rankOf(u) > rank) add(u.s, Math.max(0, Math.min(L - 1, Math.floor(u.d / W))));
+    // A spike strip that's down (or unrolling) closes its lane for everything else's fairness too: a carrier drop or a
+    // roadblock never seals the way round one.
+    for (const u of this.units) if (u.alive && u !== ignore && u.unit !== 'chopper' && (u.unit !== 'spike' || u.phase !== 'approach') && u.s > g.s + 2 && u.s < at + 40 && (u.unit === 'spike' || sim.rankOf(u) > rank)) add(u.s, Math.max(0, Math.min(L - 1, Math.floor(u.d / W))));
     for (const l of lanes) add(at, l);
     rows.sort((a, b) => a.ds - b.ds);
     return pathFrom(L, g.lane, rows);
@@ -590,11 +624,17 @@ export class Pursuit {
         let near = Infinity;
         for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + C.yieldLook))
           if (p.alive && p.kind !== 'scoop' && Math.abs(p.d - lc) < p.hw + u.hw && p.s - p.hl - (u.s + u.hl) > -u.hl * 2) near = Math.min(near, p.s - p.hl - (u.s + u.hl));
+        // Police hardware in its lane counts too (a roadblock, a blockade): 2026-12-01, it drove through a roadblock.
+        for (const o of this.units)
+          if (o !== u && o.alive && o.unit !== 'chopper' && o.unit !== 'cruiser' && Math.abs(o.d - lc) < o.hw + u.hw && o.s - o.hl - (u.s + u.hl) > -u.hl * 2 && o.s - o.hl - (u.s + u.hl) < C.yieldLook) near = Math.min(near, o.s - o.hl - (u.s + u.hl));
         return near;
       };
-      const gap = blockedAt(u.lane);
-      if (gap < C.yieldLook && Math.abs(u.d - track.laneCenter(u.lane)) < 0.3) {
-        const side = [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2);
+      // Where it actually is (mid lane change it straddles two lanes: both count).
+      const here = clamp(Math.round(u.d / W - 0.5), 0, track.lanesAt(u.s) - 1);
+      const gap = Math.min(blockedAt(u.lane), blockedAt(here));
+      if (gap < C.yieldLook) {
+        const settled = Math.abs(u.d - track.laneCenter(u.lane)) < 0.3;
+        const side = settled ? [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2) : undefined;
         if (side !== undefined) u.lane = side;
         else u.speed = Math.min(u.speed, Math.max(0, gap - 1) / Math.max(dt, 1e-3) * 0.25);
       }
@@ -605,7 +645,7 @@ export class Pursuit {
     // the frame in its lane is already behind it (it always moves up the road), so it never drives through traffic.
     {
       const c = track.laneCenter(u.lane);
-      for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + 40)) if (p.alive && p.s - g.s > C.offFrame && Math.abs(p.d - c) < p.hw + u.hw) p.alive = false;
+      for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + 40)) if (p.alive && p.kind !== 'scoop' && p.s - g.s > C.offFrame && Math.abs(p.d - c) < p.hw + u.hw) p.alive = false;
     }
     if (u.phase !== 'act') return;
     // Its time on station is capped: it never lingers waiting for a drop it may not make (and drive through traffic).
@@ -623,9 +663,20 @@ export class Pursuit {
     // Never in a tunnel, never into the oncoming side (Mike, 2026-11-24: cars appeared in his path in the tunnel).
     if (track.segmentAt(at).zone === 'tunnel') return;
     const tw = track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
-    const options = [u.lane, u.lane - 1, u.lane + 1].filter((l) => l >= (tw ? tw.split : 0) && l < L);
+    // Straight out of its back (Mike, 2026-12-01: cars landed in lanes it wasn't in): the lane it's actually in, and
+    // only once it's settled there (mid lane change it holds the drop; the slot isn't spent).
+    const own = clamp(Math.round(u.d / W - 0.5), 0, L - 1);
+    if (Math.abs(u.d - track.laneCenter(own)) > C.dropSettled) {
+      u.dropT = 0;
+      return;
+    }
+    const options = [own].filter((l) => l >= (tw ? tw.split : 0) && l < L);
+    // The dropped car's whole footprint must land on clear road (never on a parked car).
+    const DEF = PROP_DEFS.car;
+    const landsClear = (lane: number) => !track.propsBetween(at - DEF.hl - 6, at + DEF.hl + 6).some((p) => p.alive && p.kind !== 'scoop' && Math.abs(p.s - at) < p.hl + DEF.hl + 0.5 && Math.abs(p.d - track.laneCenter(lane)) < p.hw + DEF.hw + 0.4);
     for (let tries = 0; tries < options.length; tries++) {
       const lane = options[this.rng.int(0, options.length - 1)];
+      if (!landsClear(lane)) continue;
       // Never the drop that closes the last open lane there.
       const blocked = new Set<number>([lane]);
       for (const p of track.propsBetween(at - 5, at + 5)) if (p.alive) blocked.add(Math.floor(p.d / W));
@@ -640,7 +691,7 @@ export class Pursuit {
       if (blocked.size >= L) continue;
       // Prototype: a dropped car never closes his line through what's already ahead (chunks included).
       if (TUNING.proto.on && !sim.inRampage && !this.dropFair(at, lane, L)) continue;
-      const p = track.drop('car', at, track.laneCenter(lane) + this.rng.range(-0.4, 0.4));
+      const p = track.drop('car', at, track.laneCenter(lane));
       sim.emitPublic({ type: 'carrierDrop', carrierId: u.id, propId: p.id, s: p.s, d: p.d });
       break;
     }
@@ -917,7 +968,8 @@ export class Pursuit {
     // It drives through whatever is parked in its lane (Mike, 2026-11-25: cruisers sliding through cars): ploughs it
     // aside like a chasing cruiser does. A blockade is a battering ram; no award, it's the police's mess.
     for (const p of sim.track.propsBetween(u.s - u.hl - 3, u.s + u.hl + 3)) {
-      if (!p.alive || p.mover || Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
+      // Moving traffic too (2026-12-01: oncoming cars drove into the blockade and through it).
+      if (!p.alive || p.kind === 'scoop' || Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
       if (p.cls !== 'medium' && p.cls !== 'light' && p.cls !== 'heavy') continue;
       p.alive = false;
       sim.emitPublic({ type: 'policeSmash', id: u.id, propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, speed: Math.max(u.speed, 6) });
@@ -936,14 +988,15 @@ export class Pursuit {
     const g = sim.giant;
     const S = TUNING.pursuit.spike;
     let s = g.s + Math.max(S.aheadMin, g.speed * (S.aheadTime + 1.5));
-    for (let tries = 0; tries < 20 && this.propIn(g.lane, s - 6, s + 6); tries++) s += 3;
-    if (this.propIn(g.lane, s - 6, s + 6)) return false;
-    const u = this.make('barricade', 'spike', s, sim.track.laneCenter(g.lane), g.lane);
+    let lane = this.spikeLane(s, g.lane);
+    for (let tries = 0; tries < 20 && lane < 0; tries++) lane = this.spikeLane((s += 3), g.lane);
+    if (lane < 0) return false;
+    const u = this.make('barricade', 'spike', s, sim.track.laneCenter(lane), lane);
     u.solid = false;
     u.hl = 0.35;
     u.hw = 1.8;
     u.cls = 'immovable';
-    sim.emitPublic({ type: 'unitSpawn', id: u.id, kind: 'spike', s, d: u.d, lanes: [g.lane] });
+    sim.emitPublic({ type: 'unitSpawn', id: u.id, kind: 'spike', s, d: u.d, lanes: [lane] });
     return true;
   }
 
@@ -953,11 +1006,14 @@ export class Pursuit {
     const S = TUNING.pursuit.spike;
     if (u.phase === 'approach' && u.s - g.s <= Math.min(S.tellMax, g.speed * S.tellAhead + 2)) {
       // Targets you: unrolls across whichever lane you're in now.
-      const lane = clamp(g.lane, 0, sim.track.lanesAt(u.s) - 1);
-      if (!this.propIn(lane, u.s - 6, u.s + 6)) {
-        u.lane = lane;
-        u.d = sim.track.laneCenter(lane);
+      // His lane if that still leaves a way round, else the nearest lane that does; none: it's never deployed.
+      const lane = this.spikeLane(u.s, clamp(g.lane, 0, sim.track.lanesAt(u.s) - 1), u);
+      if (lane < 0) {
+        u.alive = false;
+        return;
       }
+      u.lane = lane;
+      u.d = sim.track.laneCenter(lane);
       this.setPhase(u, 'tell');
       sim.emitPublic({ type: 'tell', id: u.id, kind: 'spike', lane: u.lane, time: S.tell });
     } else if (u.phase === 'tell' && u.phaseT >= S.tell) this.setPhase(u, 'act');
@@ -981,7 +1037,10 @@ export class Pursuit {
     for (let tries = 0; tries < 30; tries++, s += 3) {
       const L = track.lanesAt(s);
       if (L < 2 || track.lanesAt(s - 12) !== L || track.lanesAt(s + 12) !== L) continue;
-      const all = Array.from({ length: L }, (_, i) => i);
+      // On a two-way road it closes his side only (2026-12-01: its cars landed on the oncoming traffic).
+      const twr = track.twoWay.find((w) => s >= w.s0 && s <= w.s1);
+      const all = Array.from({ length: L }, (_, i) => i).filter((l) => !twr || l >= twr.split);
+      if (all.length < 2) continue;
       if (force) {
         for (const p of track.propsBetween(s - 7, s + 7)) p.alive = false;
         // Its gap: the lane on his side nearest his, cleared from the approach on.
@@ -991,6 +1050,8 @@ export class Pursuit {
         for (const p of track.propsBetween(s - 40, s + 8)) if (Math.abs(p.d - track.laneCenter(gl)) < p.hw + 1.2) p.alive = false;
       }
       if (track.propsBetween(s - 7, s + 7).length) continue;
+      // Nor on top of another police vehicle (2026-12-01: it spawned across the carrier holding station there).
+      if (this.units.some((o) => o.alive && o.unit !== 'chopper' && Math.abs(o.s - s) < o.hl + 12)) continue;
       // The gap must be clear from the approach on, for any tier.
       // Prototype: only a gap he can actually reach through what's ahead of it.
       const gaps = all.filter((l) => !this.propIn(l, s - 30, s + 8) && (!TUNING.proto.on || this.fairWith(s, all.filter((x) => x !== l), L)));
@@ -999,7 +1060,7 @@ export class Pursuit {
       const grp = this.group++;
       const w = track.widthAt(s);
       const ids: number[] = [];
-      for (let lane = 0; lane < L; lane++) {
+      for (const lane of all) {
         if (lane === gap) continue;
         const left = lane < gap;
         // Appears in its lane, far ahead and off camera (it used to slide in from parked on the shoulder: over the
@@ -1171,7 +1232,7 @@ export class Pursuit {
       }
     }
     for (const p of track.propsBetween(u.s - u.hl - 3, u.s + u.hl + 3)) {
-      if (!p.alive) continue;
+      if (!p.alive || p.kind === 'scoop') continue; // Water Bottles are his: police drive over them (2026-12-01)
       if (Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
       if (p.cls === 'medium' || p.cls === 'light') {
         p.alive = false;

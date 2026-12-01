@@ -25,7 +25,7 @@ export function mountMixPanel(audio: Audio): { toggle(): void } {
   head.append(copy, save, paste, reset);
   const note = document.createElement('div');
   note.className = 'mix-note';
-  note.textContent = 'dB: 0 is as shipped. ▶ plays it like the game does. Music, sirens and the rotor: tune them in a live run.';
+  note.textContent = 'dB: 0 is as shipped. Type a value (Enter), or arrow keys on a slider or box (Shift ×10). ▶ plays it like the game does.';
   el.append(head, note);
 
   const rows: { id: string; input: HTMLInputElement; show: () => void }[] = [];
@@ -55,16 +55,49 @@ export function mountMixPanel(audio: Audio): { toggle(): void } {
     input.max = String(k.max);
     input.step = String(k.step);
     input.value = String(MIX[k.id]);
-    const out = document.createElement('output');
+    // The value is a box you can type in (2026-12-01): Enter or leaving it applies, Esc puts it back. Arrow keys nudge
+    // the focused slider or box by one step, Shift+arrow by ten.
+    const out = document.createElement('input');
+    out.type = 'text';
+    out.inputMode = 'decimal';
+    out.className = 'mix-val';
+    out.setAttribute('aria-label', `${k.label} (${k.unit})`);
+    const fmt = (v: number) => (k.unit === 'dB' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : v.toFixed(2));
     const show = () => {
       const v = MIX[k.id];
-      out.textContent = k.unit === 'dB' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : v.toFixed(2);
+      if (document.activeElement !== out) out.value = fmt(v);
       out.classList.toggle('dirty', v !== k.def);
     };
     show();
+    const clampV = (v: number) => Math.min(k.max, Math.max(k.min, Math.round(v / k.step) * k.step));
+    const commit = () => {
+      const v = Number(out.value.replace(/[^\d.+-]/g, ''));
+      if (out.value.trim() !== '' && Number.isFinite(v)) setMix(k.id, clampV(v));
+      out.value = fmt(MIX[k.id]);
+    };
+    const nudge = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+      const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1;
+      setMix(k.id, clampV(MIX[k.id] + dir * k.step * (e.shiftKey ? 10 : 1)));
+      out.value = fmt(MIX[k.id]);
+      return true;
+    };
     input.addEventListener('input', () => setMix(k.id, Number(input.value)));
-    // Keep keyboard input for the game, not the slider.
-    input.addEventListener('keydown', (e) => e.preventDefault());
+    // Keys on the panel are the panel's: they never reach the game (it would steer the giant or toggle panels).
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (nudge(e)) e.preventDefault();
+    });
+    out.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { commit(); out.select(); }
+      else if (e.key === 'Escape') { out.value = fmt(MIX[k.id]); out.blur(); }
+      else if (nudge(e)) e.preventDefault();
+    });
+    out.addEventListener('keyup', (e) => e.stopPropagation());
+    input.addEventListener('keyup', (e) => e.stopPropagation());
+    out.addEventListener('focus', () => out.select());
+    out.addEventListener('blur', commit);
     row.append(name, play, input, out);
     el.append(row);
     rows.push({ id: k.id, input, show });

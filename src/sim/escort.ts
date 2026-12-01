@@ -25,6 +25,8 @@ export interface Cruiser {
   /** Side offset this cruiser wants when the road allows it. */
   side: number;
   trail: number;
+  /** Held behind something in its lane this tick: it can't reach him, so it doesn't count as on his tail. */
+  stuck?: boolean;
 }
 
 export class Escort {
@@ -92,6 +94,20 @@ export class Escort {
     return near.some((p) => p.alive && Math.abs(p.d - d) < p.hw + E.hw && p.s - p.hl > s && p.s - p.hl < s + E.hl * 2 + E.convoyGap) || this.oncomingIn(s, d);
   }
 
+  /** Something solid between this cruiser's nose and him in its lane: it can't be on his tail (2026-12-01: a cruiser
+   *  that had driven through a car counted as catching him; an unfair bust). */
+  private between(c: Cruiser, g: GiantState): boolean {
+    const E = TUNING.escort;
+    return this.track.propsBetween(c.s + E.hl, g.s).some((p) => p.alive && Math.abs(p.d - c.d) < p.hw + E.hw && p.s > c.s);
+  }
+
+  /** Would a cruiser at (s, d) overlap anything solid? */
+  private overlaps(s: number, d: number): boolean {
+    const E = TUNING.escort;
+    const hit = (p: { s: number; hl: number; d: number; hw: number; alive: boolean }) => p.alive && Math.abs(p.s - s) < p.hl + E.hl && Math.abs(p.d - d) < p.hw + E.hw;
+    return this.track.propsBetween(s - E.hl - 6, s + E.hl + 6).some(hit) || this.solid(s - E.hl - 6, s + E.hl + 6).some(hit);
+  }
+
   /** Returns ids of cruisers that joined this tick. */
   /**
    * Caught, by the escort (Mike, 2026-11-17: "sometimes I can still hold down for 5-10s and not get caught"):
@@ -100,7 +116,7 @@ export class Escort {
    */
   tailing(g: GiantState): boolean {
     const C = TUNING.pursuit.caught;
-    return this.cruisers.some((c) => c.active && g.s - c.s <= C.escortGap + C.reach && Math.abs(c.d - g.d) < TUNING.lanes.width);
+    return this.cruisers.some((c) => c.active && !c.stuck && g.s - c.s <= C.escortGap + C.reach && Math.abs(c.d - g.d) < TUNING.lanes.width && !this.between(c, g));
   }
 
   step(dt: number, time: number, g: GiantState): number[] {
@@ -140,6 +156,7 @@ export class Escort {
       const want = g.speed + clamp((gap - trail) / E.holdTau, -close, close);
       c.speed += (want - c.speed) * Math.min(1, dt / 0.25);
       c.speed = Math.max(0, c.speed);
+      const s0 = c.s;
       c.s += c.speed * dt;
       // Never catch up: hard floor on the gap.
       // Never closer than the run-down gap; inside the usual floor (after a crawl) it drops back smoothly, no jump.
@@ -150,10 +167,13 @@ export class Escort {
       const base = this.pathAt(c.s);
       const w = this.track.widthAt(c.s);
       let target = !lead && c.side !== 0 && !this.blocked(c.s, base + c.side) ? c.side : 0;
-      // His line is blocked ahead (a car pulled into it after he passed): wait behind it, never through it
-      // (Mike, 2026-11-24: "cars still drive through each other" — mostly the escort). Oncoming traffic brakes for it too.
-      if (this.blockedAhead(c.s, base + target)) {
-        c.s -= c.speed * dt;
+      // His line is blocked ahead (a car pulled into it after he passed), or the move (the gap floor included, which
+      // used to jump it forward) would put it inside something: it waits where it was, never through it (Mike,
+      // 2026-11-24 and 2026-12-01: cars through cars, and a cruiser through traffic boxing him in).
+      c.stuck = this.blockedAhead(s0, base + target) || (this.overlaps(c.s, base + c.off) && !this.overlaps(s0, c.d)); // already inside: let it drive out
+      if (c.stuck) {
+        // Held where it was, but never inside the gap floor (he can be pushed back toward it): back is always open.
+        c.s = Math.min(s0, g.s - C.escortGap);
         c.speed = 0;
       }
       c.off += clamp(target - c.off, -E.sideSpeed * dt, E.sideSpeed * dt);

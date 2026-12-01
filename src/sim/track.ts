@@ -836,6 +836,16 @@ export class Track {
    * Car carrier: a stalled car dropped into a lane at `s`, kept in order along the road (propsBetween
    * relies on it). Returns the new prop.
    */
+  /** A prop moved along the road (shoved clear of him): keep `props` sorted by s, which propsBetween relies on. */
+  resort(p: Prop) {
+    const i = this.props.indexOf(p);
+    if (i < 0) return;
+    this.props.splice(i, 1);
+    let j = this.props.length;
+    while (j > 0 && this.props[j - 1].s > p.s) j--;
+    this.props.splice(j, 0, p);
+  }
+
   drop(kind: PropKind, s: number, d: number): Prop {
     const def = PROP_DEFS[kind];
     const p: Prop = { id: this.propId++, kind, cls: def.cls, mat: def.mat, s, d, hl: def.hl, hw: def.hw, h: def.h, variant: this.rng.int(0, def.variants - 1), alive: true, segment: this.segmentAt(s).index, ...(def.rampOnly ? { rampOnly: true } : {}) };

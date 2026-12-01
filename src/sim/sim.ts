@@ -112,7 +112,7 @@ export class Sim {
     for (const c of this.escort.cruisers)
       if (c.active) cars.push({ s: c.s, d: c.d, hl: E.hl, hw: E.hw, speed: c.speed, yields: false, set: (s, v) => { c.s = s; c.speed = v; } });
     for (const u of this.pursuit.units)
-      if (u.alive && u.unit === 'cruiser' && u.s < this.giant.s)
+      if (u.alive && u.unit === 'cruiser' && u.s < this.giant.s + 20) // alongside and just ahead too (2026-12-01: they stacked there)
         cars.push({ s: u.s, d: u.d, hl: u.hl, hw: u.hw, speed: u.speed, yields: u.lost || !!u.backOff || u.phase === 'leave', set: (s, v) => { u.s = s; u.speed = v; } });
     if (cars.length < 2) return;
     // A cruiser that's out of it (lost, backing off, leaving) gives way, so it never holds the chase off his heels.
@@ -325,20 +325,21 @@ export class Sim {
     const segBefore = this.track.segmentAt(this.giant.s).index;
     const s0 = this.giant.s;
     this.advance(dt);
-    // Score for distance at all times (Rampage pays its gear multiplier on it too).
-    const dp = (this.giant.s - s0) * TUNING.rampage.distancePoints * TUNING.show.bankMult[this.giant.tier] * (TUNING.proto.on ? 1 + this.giant.sprint * TUNING.proto.sprintPoints : 1);
-    this.show.banked += dp;
-    this.stats.distancePoints += dp;
     this.stepLateral(dt);
     if (this.track.movers.length) this.track.stepMovers(dt, this.giant.s, this.giant.speed);
     if (this.track.shifters.length) this.track.stepShifters(dt, this.giant.s);
+    // Police move before contact is resolved (2026-12-01: they moved after it, so a cruiser could end a tick inside him).
+    this.pursuit.step(dt);
     this.collide();
     this.judgePasses();
+    // Score the ground he actually made, after collision pushed him back (a blocked step used to bank its distance).
+    const dp = Math.max(0, this.giant.s - s0) * TUNING.rampage.distancePoints * TUNING.show.bankMult[this.giant.tier] * (TUNING.proto.on ? 1 + this.giant.sprint * TUNING.proto.sprintPoints : 1);
+    this.show.banked += dp;
+    this.stats.distancePoints += dp;
     const seg = this.track.segmentAt(this.giant.s);
     if (seg.index !== segBefore && seg.kind === 'merge') this.emit({ type: 'merge', from: seg.lanes0, to: seg.lanes1, s: seg.s0 });
     if (seg.index !== segBefore && seg.zoneStart) this.emit({ type: 'zone', zone: seg.zone, name: seg.zoneName });
     if (seg.index !== segBefore && seg.landmark) this.emit({ type: 'landmark', kind: seg.landmark, name: seg.landmarkName ?? '', s: seg.s0 });
-    this.pursuit.step(dt);
     this.stepFork();
     this.stepExit();
     const outnumbered = this.pursuit.chasing >= TUNING.show.outnumberedAt;
@@ -1231,6 +1232,7 @@ export class Sim {
     const rank = this.smashRank();
     const near: Prop[] = this.track.propsBetween(g.s - r - 4, g.s + r + 4, this.near);
     for (const u of this.pursuit.solidBetween(g.s - r - 6, g.s + r + 6)) near.push(u);
+    let backed = false;
     for (const p of near) {
       if (!p.alive) continue;
       const cs = clamp(g.s, p.s - p.hl, p.s + p.hl);
@@ -1267,7 +1269,9 @@ export class Sim {
       // Only a head-on hit pushes him back along the road. A side-on one (a lane change into it) knocks him
       // sideways only: pushing him back too let repeated attempts stall him (Law 1: he never stops).
       const headOn = Math.abs(g.d - p.d) < p.hw + r * 0.5;
-      if (!moving && headOn && g.s < p.s) {
+      const pushedBack = !moving && headOn && g.s < p.s;
+      if (pushedBack) {
+        backed = true;
         g.s = Math.min(g.s, p.s - p.hl - Math.sqrt(Math.max(0, r * r - dd * dd)) - 0.01);
         // Held behind a police vehicle (a Net's truck braking into him): he's going its speed now, never below the floor.
         if (unit) g.speed = Math.max(TUNING.giant.speedFloor, Math.min(g.speed, (p as Unit).speed));
@@ -1276,9 +1280,9 @@ export class Sim {
       if (p.mover) p.mover.v = 0; // moving traffic he runs into stops dead (no pushing into him every frame)
       p.judged = true; // touched it: never a dodge
       if (g.stumble > 0 || g.move === 'knock') {
-        // Already reeling: no double penalty, but he never ghosts through a car outside Rampage either
-        // (Mike, 2026-11-30): a car he's inside is shoved clear sideways, as a brushed car.
-        if (!unit && p.cls !== 'immovable') this.shoveClear(p, r);
+        // Already reeling: no double penalty. The overlap is still resolved below (2026-12-01: he ghosted through cars
+        // and cruisers while stumbling; a failed shove was ignored and police were never moved).
+        if (!pushedBack) this.separate(p, r);
         continue;
       }
 
@@ -1304,7 +1308,61 @@ export class Sim {
       }
       this.beginMove('knock', toLane, TUNING.lanes.knockbackTime);
       this.emit({ type: 'bounce', propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
+      if (!pushedBack) this.separate(p, r);
     }
+    // Pushed back by something ahead, he may now be inside what's behind him (two cars, nose to tail): clear that too.
+    if (backed) for (const p of near) if (p.alive && p.s < g.s && this.rankOf(p) > rank) this.separate(p, r);
+  }
+
+  /**
+   * Outside Rampage he never ends a tick inside a vehicle (2026-12-01, RC). Penalties are separate (a stumble
+   * suppresses a second one); this only moves things apart, and never stops him (Law 1). A car is shoved sideways,
+   * else along the road out of his body; a police unit is moved off him the same way; only when neither has room does
+   * a car crumble (a visible smash, never a ghost). Something immovable is left to the knock-back, which carries him away.
+   */
+  private separate(p: Prop, r: number) {
+    const g = this.giant;
+    if (!p.alive || p.cls === 'immovable') return;
+    const inside = () => {
+      const ds = g.s - clamp(g.s, p.s - p.hl, p.s + p.hl), dd = g.d - clamp(g.d, p.d - p.hw, p.d + p.hw);
+      return ds * ds + dd * dd < r * r;
+    };
+    if (!inside()) return;
+    const unit = p as Unit;
+    if (unit.unit) {
+      // Police: off him sideways if its side has room, else back behind him (they chase from behind).
+      const M = TUNING.collision.shoveMargin;
+      const dir = p.d >= g.d ? 1 : -1;
+      const side = g.d + dir * (r + p.hw + M);
+      const behind = g.s - r - p.hl - M;
+      const ahead = g.s + r + p.hl + M;
+      // The first spot that's on the road and clear of other vehicles (pushing it back blindly stacked it on the next cruiser).
+      const free = (s: number, d: number) =>
+        !this.pursuit.solidBetween(s - p.hl - 8, s + p.hl + 8).some((o) => o !== p && o.alive && Math.abs(o.s - s) < o.hl + p.hl && Math.abs(o.d - d) < o.hw + p.hw) &&
+        !this.track.propsBetween(s - p.hl - 6, s + p.hl + 6).some((q) => q.alive && q.kind !== 'scoop' && Math.abs(q.s - s) < q.hl + p.hl && Math.abs(q.d - d) < q.hw + p.hw);
+      const spots: [number, number][] = [];
+      // A Rolling Blockade car holds its lane (it steers straight back): it's bumped on ahead of him instead.
+      if (unit.unit === 'rolling') spots.push([ahead, p.d]);
+      if (Math.abs(side - p.d) <= TUNING.collision.shoveMax && this.track.laneUsable(Math.round(side / TUNING.lanes.width - 0.5), p.s)) spots.push([p.s, side]);
+      spots.push(p.s <= g.s ? [behind, p.d] : [ahead, p.d], p.s <= g.s ? [ahead, p.d] : [behind, p.d]);
+      const at = spots.find(([s, d]) => free(s, d)) ?? spots[0];
+      p.s = at[0];
+      p.d = at[1];
+      return;
+    }
+    if (this.shoveClear(p, r)) return;
+    // Along the road: ahead of him if it was ahead, else behind, where that spot is free.
+    const along = p.s >= g.s ? g.s + r + p.hl + TUNING.collision.shoveMargin : g.s - r - p.hl - TUNING.collision.shoveMargin;
+    const free = !this.track.propsBetween(along - p.hl - 6, along + p.hl + 6).some((q) => q !== p && q.alive && q.kind !== 'scoop' && Math.abs(q.s - along) < q.hl + p.hl && Math.abs(q.d - p.d) < q.hw + p.hw);
+    if (free && Math.abs(along - p.s) <= TUNING.collision.shoveMax * 2) {
+      p.s = along;
+      p.shoved = true;
+      if (p.mover) p.mover.v = 0;
+      else this.track.resort(p);
+      return;
+    }
+    p.alive = false;
+    this.emit({ type: 'smash', propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, across: false, speed: g.speed });
   }
 
   /** Shove a vehicle he's inside sideways, just clear of his body, if that spot is on the road and free. */
@@ -1324,7 +1382,25 @@ export class Sim {
   }
 
   /** Where an unsmashable hit sends the giant: the previous lane, else the nearest clear one. */
+  /**
+   * Where an unsmashable hit sends him. First it avoids anything unbreakable as he is now (a roadblock cruiser,
+   * outside Rampage); when that leaves nowhere to go, the old rule (true immovables only), so he never bounces in place
+   * for good (Law 1; 2026-12-01: a three-lane roadblock held him still).
+   */
   private knockLane(p: Prop): number {
+    this.knockStrict = true;
+    const lane = this.knockLaneImpl(p);
+    // Staying is fine against a car: it's shoved clear or crumbles and he goes on. Against police or something
+    // immovable he'd bounce in place, so then fall back to the old rule.
+    if (lane !== this.giant.lane || (!(p as Unit).unit && p.cls !== 'immovable')) return lane;
+    this.knockStrict = false;
+    const loose = this.knockLaneImpl(p);
+    this.knockStrict = true;
+    return loose;
+  }
+  private knockStrict = true;
+
+  private knockLaneImpl(p: Prop): number {
     const g = this.giant;
     const s0 = g.s - 2;
     // Clear beside what he hit, not beyond it: reaching past it caught the next row and refused the one lane
@@ -1339,10 +1415,27 @@ export class Sim {
     // Never knocked into (and so through) something unbreakable right beside him: a bulldozer, an armored truck.
     const solidBeside = (lane: number) => {
       const c = this.track.laneCenter(lane);
-      return this.track.propsBetween(g.s - r0 - 4, g.s + r0 + 4).some((q) => q.alive && q.cls === 'immovable' && Math.abs(q.d - c) < q.hw + 1 && Math.abs(q.s - g.s) < q.hl + r0);
+      // Unbreakable as he is now (a roadblock cruiser is, outside Rampage), not just by class (2026-12-01: knocked back
+      // and forth between a roadblock and a stopped car in its gap until he stalled).
+      const hit = (q: Prop) => q.alive && (this.knockStrict ? this.rankOf(q) === CLASS_RANK.immovable : q.cls === 'immovable') && Math.abs(q.d - c) < q.hw + 1 && q.s - g.s < q.hl + r0 + 1 && g.s - q.s < q.hl + r0 + TUNING.lanes.knockBehind;
+      // Police hardware too (2026-12-01: knocked into a Rolling Blockade's armored truck).
+      return this.track.propsBetween(g.s - r0 - 4, g.s + r0 + 4).some(hit) || this.pursuit.solidBetween(g.s - r0 - 12, g.s + r0 + 8).some(hit);
     };
     // Never knocked across a lane with a police car alongside him, or a bulldozer (it would carry him through it).
+    // From where his body is (mid lane change that isn't `here`: 2026-12-01, knocked from lane 5 through lane 4's
+    // armored truck because the change had already set his lane to 4).
+    const phys = Math.max(0, Math.min(TUNING.lanes.max - 1, Math.floor(g.d / TUNING.lanes.width)));
+    // Mid lane change, the lanes between his body and the target hold police hardware he'd be carried through too.
+    const policeIn = (l: number) => {
+      const c = this.track.laneCenter(l);
+      return this.pursuit.solidBetween(g.s - r0 - 12, g.s + r0 + 8).some((u) => u.alive && this.rankOf(u) === CLASS_RANK.immovable && Math.abs(u.d - c) < u.hw + 1 && u.s - g.s < u.hl + r0 + 1 && g.s - u.s < u.hl + r0 + TUNING.lanes.knockBehind);
+    };
+    const throughPolice = (lane: number) => {
+      if (g.move === 'change') for (let l = Math.min(lane, phys) + 1; l < Math.max(lane, phys); l++) if (policeIn(l)) return true;
+      return false;
+    };
     const crossesUnit = (lane: number) => {
+      if (throughPolice(lane)) return true;
       for (let l = Math.min(lane, here) + 1; l < Math.max(lane, here); l++) {
         if (solidBeside(l)) return true;
         const c = this.track.laneCenter(l);
@@ -1353,7 +1446,7 @@ export class Sim {
     };
     for (const lane of candidates) {
       if (lane === here && g.move !== 'change') continue;
-      if (crossesUnit(lane)) continue;
+      if (crossesUnit(lane) || solidBeside(lane)) continue; // never into something unbreakable there either
       if (this.laneClear(lane, s0, s1, false)) return lane;
     }
     // Nowhere clear: never back into the lane he's in (that bounces him in place off the same thing, Law 1).
@@ -1361,7 +1454,7 @@ export class Sim {
     let best = -1;
     let room = -Infinity;
     for (const lane of [here - 1, here + 1]) {
-      if (!this.track.laneUsable(lane, g.s) || solidBeside(lane)) continue;
+      if (!this.track.laneUsable(lane, g.s) || solidBeside(lane) || throughPolice(lane)) continue;
       const r = this.roomAhead(lane);
       if (r > room) {
         room = r;

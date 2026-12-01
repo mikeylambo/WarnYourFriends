@@ -133,6 +133,8 @@ const gearsEl = $('gears');
 const asksEl = $('asks');
 /** Sim time the asks panel shows until (set when an ask lands; the segment intro shows it too). */
 let asksUntil = 0;
+/** An ask landed (or came up) while the viewer video was on: show it once the video closes. */
+let askHeld = false;
 const asksList = asksEl.querySelector('ol') as HTMLElement;
 /** Draw the producer's asks (on a new broadcast and whenever one moves). */
 function renderAsks() {
@@ -410,7 +412,7 @@ const onboarding = new Onboarding($('prompt'), (id: PromptId) => {
     rampage: `<b>RAMPAGE</b> Run through anything. Keep smashing to make it last`,
     audience: `Audience dropping: smash something`,
     kite: `Steer the police car beside you into what's ahead of it`,
-    boxed: `Boxed in: ${k('brake')} and drop out the back, or Rampage through (${fire})`,
+    boxed: NOBRAKE ? `Boxed in: Rampage through (${fire})` : `Boxed in: ${k('brake')} and drop out the back, or Rampage through (${fire})`,
     caught: NOBRAKE ? 'Police on your tail: get back up to speed' : settings.brakeToggle ? `Police on your tail: press ${k('brake')} again and run` : `Police on your tail: let go of ${k('brake')} and run`,
     exit: `Exit open: get to the far-right lane`,
     ability: ab ? `<b>${esc(ab.label.toUpperCase())}</b> ${k('ability')} ${esc(ab.blurb)}` : '',
@@ -983,7 +985,7 @@ function openControls(): Promise<void> {
     recapEl.innerHTML = `<div class="card briefing controls">
       <div class="kicker">CONTROLS · KEYBOARD</div>
       <ul class="binds">${KEY_ACTIONS.filter((a) => !(NOBRAKE && a === 'brake')).map((a) => `<li><span>${NAMES[a]}</span><button class="go alt bind" data-a="${a}">${waiting === a ? 'Press a key…' : `<kbd>${esc(keyLabel(K[a]))}</kbd>`}</button></li>`).join('')}</ul>
-      <p class="how">${settings.keys ? 'Arrow keys no longer double as lanes once you rebind.' : 'Defaults also take the arrow keys, S / Space for Brake, W for Shoulder Check and Q for Ability.'} Pause stays on Esc or P. Pads and touch keep their own controls.</p>
+      <p class="how">${settings.keys ? 'Arrow keys no longer double as lanes once you rebind.' : NOBRAKE ? 'Defaults also take the arrow keys.' : 'Defaults also take the arrow keys, S / Space for Brake, W for Shoulder Check and Q for Ability.'} Pause stays on Esc or P. Pads and touch keep their own controls.</p>
       <div class="row"><button class="go" id="ctl-back">Back</button><button class="go alt" id="ctl-reset">Reset</button></div>
     </div>`;
     for (const b of recapEl.querySelectorAll<HTMLButtonElement>('.bind'))
@@ -1355,7 +1357,7 @@ function present(e: SimEvent) {
   recentEvents.push(e);
   if (recentEvents.length > 64) recentEvents.shift();
   if (e.type === 'smash' || e.type === 'bounce' || e.type === 'policeSmash' || e.type === 'policeCrash') {
-    const p = sim.track.props.find((q) => q.id === e.propId) ?? sim.pursuit.units.find((q) => q.id === e.propId);
+    const p = sim.track.props.find((q) => q.id === e.propId) ?? sim.track.movers.find((q) => q.id === e.propId) ?? sim.pursuit.units.find((q) => q.id === e.propId);
     if (p) propKinds.set(p.id, p.kind);
   }
   news.observe(e, sim.time);
@@ -2621,6 +2623,12 @@ function frame(now: number) {
       }
       stepSim(inp);
       steps++;
+      // An impact froze the picture: stop catching up here, so the freeze lands on the tick of contact (on a slow
+      // frame the remaining ticks used to carry him on past it first). The leftover time is dropped, not owed.
+      if (hitstop > 0) {
+        acc = Math.min(acc, SIM_DT * 0.999);
+        break;
+      }
     }
     if (steps >= 8) acc = 0;
   } else if (!started) {
@@ -3119,7 +3127,9 @@ function updateBoxed() {
   boxedEl.querySelector('b')!.textContent = (kind === 'caught' ? 'CAUGHT' : 'BOXED IN') + (sim.show.netSlips > 0 ? ' · LAST CHANCE' : '');
   if (boxedFam !== `${glyphFamily}:${kind}`) {
     boxedFam = `${glyphFamily}:${kind}`;
-    if (kind === 'caught') boxedHow.innerHTML = settings.brakeToggle ? (glyphFamily === 'touch' ? 'Swipe ▼ again · Run' : `<kbd>${esc(glyph('brake'))}</kbd> again · Run`) : glyphFamily === 'touch' ? 'Let go of ▼ · Run' : `Let go of <kbd>${esc(glyph('brake'))}</kbd> · Run`;
+    // No brake in the shipping rules (2026-12-01: the CAUGHT meter still said "let go of L2"): the way out is speed.
+    if (NOBRAKE) boxedHow.innerHTML = kind === 'caught' ? 'Get back up to speed' : glyphFamily === 'touch' ? 'Tap ● Rampage' : `<kbd>${esc(glyph('shoulder'))}</kbd>Rampage`;
+    else if (kind === 'caught') boxedHow.innerHTML = settings.brakeToggle ? (glyphFamily === 'touch' ? 'Swipe ▼ again · Run' : `<kbd>${esc(glyph('brake'))}</kbd> again · Run`) : glyphFamily === 'touch' ? 'Let go of ▼ · Run' : `Let go of <kbd>${esc(glyph('brake'))}</kbd> · Run`;
     else boxedHow.innerHTML = glyphFamily === 'touch' ? 'Tap ● Rampage · hold ▼ Brake' : `<kbd>${esc(glyph('shoulder'))}</kbd>Rampage · <kbd>${esc(glyph('brake'))}</kbd>Brake`;
   }
 }
@@ -3188,7 +3198,15 @@ function updateHud(dt: number) {
   heatStars.forEach((el, i) => el.classList.toggle('on', i < sh.heat));
   // The asks: at the top of a segment and when one lands, then out of the way (HUD triage, 2026-11-17).
   const liveAsk = sim.endless ? sim.asks.active : null;
-  asksEl.classList.toggle('show', sim.live && (!!liveAsk || sim.time < (sim.endless ? asksUntil : Math.max(asksUntil, TUNING.hud.asksIntro))));
+  // Never over the viewer video (2026-12-01): they share the right side. Progress keeps counting; an ask that landed
+  // under it flashes once the video closes.
+  if (pip.active) {
+    if (asksUntil > sim.time) askHeld = true;
+  } else if (askHeld) {
+    askHeld = false;
+    asksUntil = sim.time + TUNING.hud.asksFlash;
+  }
+  asksEl.classList.toggle('show', sim.live && !pip.active && (!!liveAsk || sim.time < (sim.endless ? asksUntil : Math.max(asksUntil, TUNING.hud.asksIntro))));
   if (liveAsk) {
     const b = asksList.querySelector('b');
     const left = Math.max(0, Math.ceil(liveAsk.deadline! - sim.time));

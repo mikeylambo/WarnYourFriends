@@ -336,6 +336,8 @@ var TUNING = {
     queueMax: 1,
     /** Knock-back to the previous lane after an unsmashable hit: quick, it's a shove. */
     knockbackTime: 0.22,
+    /** Something unbreakable this far behind his body still rules a knock-back lane out (m): a head-on push can carry him back onto it (2026-12-01). */
+    knockBehind: 5,
     /** Wall bump: how far toward the wall before bouncing back (m), no stumble. */
     wallBumpDepth: 0.9,
     /** A knock-back needs its lane clear this far past what he hit (m): just enough to get by, not the next row. */
@@ -398,6 +400,8 @@ var TUNING = {
   },
   /** v0.3 procedural highway. */
   track: {
+    /** A two-way district's double yellow bridges a lane merge from the one before it when the gap is under this (m). */
+    dividerBridge: 160,
     /** A lane line is painted only where the lane beyond it is at least this share of a full lane (an opening lane gets its line late, not as a sliver). */
     laneLineAt: 0.9,
     /** The built road edge (walls, verge, pavement) smooths lane-count changes over ±this many m, twice (max, then average): a ~3° drift, not a 40m S-bend. */
@@ -961,9 +965,25 @@ var TUNING = {
     rolling: { cruiseFactor: 0.55, tellAhead: 1.9, tellMin: 25, tellMax: 28, tell: 1.5, decel: 6, crawl: 3, actMax: 12 },
     /** Spike strip (v0.3: officer kneels, 1.2s, covers one lane). Crossing it: −1 tier, keep 70% speed, stumble. */
     /** aheadTime 5.5, aheadMin 75 (were 4.5 / 60): with the Rampage swell the chopper pulls out, and the soak caught one spawning in view. */
-    spike: { aheadTime: 5.5, aheadMin: 75, tellAhead: 1.9, tellMax: 28, tell: 1.2, speedKeep: 0.7 },
+    spike: {
+      /** An oncoming lane with a car within this far past the strip counts as closed when it picks a lane (m). */
+      oncomingLook: 80,
+      aheadTime: 5.5,
+      aheadMin: 75,
+      tellAhead: 1.9,
+      tellMax: 28,
+      tell: 1.2,
+      speedKeep: 0.7
+    },
     /** Static roadblock (v0.3: cars slide in 2.0s, all lanes but one; the gap glows). */
-    roadblock: { aheadTime: 7.5, slideAhead: 1.9, slideMax: 28, tell: 2 },
+    roadblock: {
+      /** Its open-lane glow shows only within this far ahead of him (m): in the frame (2026-12-01). */
+      glowAhead: 60,
+      aheadTime: 7.5,
+      slideAhead: 1.9,
+      slideMax: 28,
+      tell: 2
+    },
     /**
      * Police chopper spotlight (v0.3 §11: cone sweeps 1.5s, marks your lane for units; change lanes
      * twice to shake it). It waits off the top of the frame until no other tell is live, sweeps in to
@@ -1044,7 +1064,9 @@ var TUNING = {
       dropLead: 1.2,
       leaveSpeed: 8,
       /** It looks this far ahead in its lane for something to steer round, or stop short of (m): never drives through a parked van (Mike, 2026-11-30). */
-      yieldLook: 14
+      yieldLook: 14,
+      /** It drops only when this close to its lane's centre (m): never mid lane change (2026-12-01). */
+      dropSettled: 0.35
     },
     /**
      * Caught (Mike, 2026-11-16: "the run doesn't end when police catch up"). Every segment, no Heat gate: while he

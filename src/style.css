@@ -1450,11 +1450,12 @@ html.touch #gears.ready .nm { font-size: 18px; }
 #mix button:disabled { opacity: 0.25; cursor: default; }
 #mix .mix-note { opacity: 0.6; margin-bottom: 4px; }
 #mix h4 { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bone); }
-#mix label { display: grid; grid-template-columns: 1fr 26px 90px 40px; gap: 6px; align-items: center; margin: 3px 0; }
+#mix label { display: grid; grid-template-columns: 1fr 26px 90px 48px; gap: 6px; align-items: center; margin: 3px 0; }
 #mix .mix-play { padding: 1px 0; }
 #mix input[type=range] { width: 100%; }
-#mix output { text-align: right; }
-#mix output.dirty { color: #ff8a96; font-weight: 700; }
+#mix .mix-val { width: 100%; text-align: right; background: rgba(255, 255, 255, 0.08); color: inherit; border: 1px solid rgba(255, 255, 255, 0.2); padding: 1px 3px; font: inherit; }
+#mix .mix-val:focus { outline: 1px solid var(--bone); background: rgba(255, 255, 255, 0.16); }
+#mix .mix-val.dirty { color: #ff8a96; font-weight: 700; }
 @media (max-width: 700px) { #mix { width: calc(100% - 16px); max-height: 60%; } }
 /* Main menu on a landscape phone (2026-12-01, RC pass: Settings was cut off and Credits sat below the edge): a smaller
    wordmark, Story across the top, the rest two to a row, so all seven fit without scrolling. */

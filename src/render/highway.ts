@@ -464,9 +464,15 @@ export class HighwayView {
     const lastReady = lastBuilt;
     for (const p of track.props) {
       if (p.segment > lastReady) continue;
-      // A prop that just died keeps its view: its smash/hijack event claims the body this frame.
+      // A prop that just died keeps its view for a frame: its smash/hijack event claims the body. One removed with no
+      // event (cleared off the road out of shot) loses its view next frame (2026-12-01: ghost bottles stayed on the road).
+      if (!p.alive) {
+        const n = (this.deadFrames.get(p.id) ?? 0) + 1;
+        this.deadFrames.set(p.id, n);
+        if (n <= 1) liveProps.add(p.id);
+        continue;
+      }
       liveProps.add(p.id);
-      if (!p.alive) continue;
       if (!this.propViews.has(p.id)) {
         const g = this.buildProp(p);
         this.propViews.set(p.id, g);
@@ -476,15 +482,21 @@ export class HighwayView {
     // Prototype two-way stretches: a double yellow line between the directions (built once, ahead of him).
     // Built as the road is (Mike, 2026-11-24: in the tunnel it waited for the whole 640m district to exist first).
     for (const tw of track.twoWay) {
+      // A two-way district that follows another through a lane merge (the tunnel into the six-lane finale): the line
+      // carries on across the merge, sliding from the old divider to the new (2026-12-01: oncoming cars drove
+      // through a stretch with no line).
+      const prev = tw.district ? track.twoWay.find((x) => x !== tw && x.district && x.s1 <= tw.s0 && tw.s0 - x.s1 < TUNING.track.dividerBridge) : undefined;
+      const start = prev ? prev.s1 : tw.s0;
       const to = Math.min(tw.s1, track.end);
-      const from = tw.builtTo ?? tw.s0;
+      const from = tw.builtTo ?? start;
       if (to <= from) continue;
       tw.builtTo = to;
       const W = TUNING.lanes.width;
       for (let s = from; s < to; s += 3) {
+        const split = prev && s < tw.s0 ? prev.split + (tw.split - prev.split) * ((s - start) / (tw.s0 - start)) : tw.split;
         for (const off of [-0.18, 0.18]) {
           const m = new THREE.Mesh(this.box, TWO_WAY_LINE);
-          track.posAt(s, tw.split * W + off, this.pos);
+          track.posAt(s, split * W + off, this.pos);
           m.position.set(this.pos.x, 0.03, this.pos.z);
           m.rotation.y = -track.headingAt(s);
           m.scale.set(3.1, 0.02, 0.12); // solid: pieces overlap
@@ -503,8 +515,13 @@ export class HighwayView {
     // Prototype moving traffic: built like the rest, then moved with the sim every frame (oncoming cars face him).
     for (const p of track.movers) {
       if (p.segment > lastReady) continue;
+      if (!p.alive) {
+        const n = (this.deadFrames.get(p.id) ?? 0) + 1;
+        this.deadFrames.set(p.id, n);
+        if (n <= 1) liveProps.add(p.id);
+        continue;
+      }
       liveProps.add(p.id);
-      if (!p.alive) continue;
       let g = this.propViews.get(p.id);
       if (!g) {
         g = this.buildProp(p);
@@ -546,6 +563,7 @@ export class HighwayView {
         c.hazards.forEach((hz, i) => (hz.visible = on && i === side));
       }
     }
+    if (this.deadFrames.size > 512) for (const id of this.deadFrames.keys()) if (!this.propViews.has(id)) this.deadFrames.delete(id);
     for (const [id, g] of this.propViews) {
       if (!liveProps.has(id)) {
         this.group.remove(g);
@@ -688,8 +706,10 @@ export class HighwayView {
       const s = seg.s0 + i + 0.5;
       if (((s % 9) + 9) % 9 >= 3) continue;
       const w = this.sim.track.widthAt(s);
+      const tw = this.sim.track.twoWay.find((x) => s >= x.s0 && s < x.s1);
       for (let b = 1; b < TUNING.lanes.max; b++) {
         if (b * W > w - W * TUNING.track.laneLineAt) break;
+        if (tw && b === tw.split) continue; // the double yellow is the divider there: no white dash on top (2026-12-01)
         dashes.push([s, b * W, this.sim.track.headingAt(s)]);
       }
     }
@@ -1283,7 +1303,7 @@ export class HighwayView {
   private slides: { g: THREE.Group; fx: number; fz: number; tx: number; tz: number; t: number }[] = [];
   slide(propId: number) {
     const g = this.propViews.get(propId);
-    const p = this.sim.track.props.find((q) => q.id === propId);
+    const p = this.sim.track.props.find((q) => q.id === propId) ?? this.sim.track.movers.find((q) => q.id === propId); // moving traffic too (2026-12-01: smashed movers vanished with no wreck)
     if (!g || !p) return;
     this.sim.track.posAt(p.s, p.d, this.pos);
     this.slides.push({ g, fx: g.position.x, fz: g.position.z, tx: this.pos.x, tz: this.pos.z, t: 0 });
@@ -1503,8 +1523,11 @@ export class HighwayView {
   }
 
   /** A prop is smashed: its body is swatted off his line (a wreck), with debris sprayed to the side. */
+  /** Frames each dead prop has been seen dead (its view goes after one unless an event claimed it). */
+  private readonly deadFrames = new Map<number, number>();
+
   smash(propId: number, dirX: number, dirZ: number, speed: number, side = 1) {
-    const p = this.sim.track.props.find((q) => q.id === propId);
+    const p = this.sim.track.props.find((q) => q.id === propId) ?? this.sim.track.movers.find((q) => q.id === propId); // moving traffic too (2026-12-01: smashed movers vanished with no wreck)
     const g = this.propViews.get(propId);
     if (g) {
       this.propViews.delete(propId);

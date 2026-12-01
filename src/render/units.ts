@@ -266,7 +266,10 @@ export class UnitViews {
       }
       if (v.glow) {
         // The open lane glows from the moment the cars start to slide.
-        v.glow.visible = u.phase === 'act';
+        // Only while the roadblock is ahead of him and in the frame, with a real open lane (2026-12-01: "random lanes
+        // light up": it glowed with the block still out of shot ahead, or after he'd passed it, or on lane 0 with no target).
+        const ahead = u.s - this.sim.giant.s;
+        v.glow.visible = u.phase === 'act' && u.target >= 0 && ahead > -2 && ahead < TUNING.pursuit.roadblock.glowAhead;
         if (v.glow.visible) {
           track.posAt(u.s - 4, track.laneCenter(u.target), this.pos);
           v.glow.position.set(this.pos.x, 0.08, this.pos.z);

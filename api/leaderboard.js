@@ -336,6 +336,8 @@ var TUNING = {
     queueMax: 1,
     /** Knock-back to the previous lane after an unsmashable hit: quick, it's a shove. */
     knockbackTime: 0.22,
+    /** Something unbreakable this far behind his body still rules a knock-back lane out (m): a head-on push can carry him back onto it (2026-12-01). */
+    knockBehind: 5,
     /** Wall bump: how far toward the wall before bouncing back (m), no stumble. */
     wallBumpDepth: 0.9,
     /** A knock-back needs its lane clear this far past what he hit (m): just enough to get by, not the next row. */
@@ -398,6 +400,8 @@ var TUNING = {
   },
   /** v0.3 procedural highway. */
   track: {
+    /** A two-way district's double yellow bridges a lane merge from the one before it when the gap is under this (m). */
+    dividerBridge: 160,
     /** A lane line is painted only where the lane beyond it is at least this share of a full lane (an opening lane gets its line late, not as a sliver). */
     laneLineAt: 0.9,
     /** The built road edge (walls, verge, pavement) smooths lane-count changes over ±this many m, twice (max, then average): a ~3° drift, not a 40m S-bend. */
@@ -961,9 +965,25 @@ var TUNING = {
     rolling: { cruiseFactor: 0.55, tellAhead: 1.9, tellMin: 25, tellMax: 28, tell: 1.5, decel: 6, crawl: 3, actMax: 12 },
     /** Spike strip (v0.3: officer kneels, 1.2s, covers one lane). Crossing it: −1 tier, keep 70% speed, stumble. */
     /** aheadTime 5.5, aheadMin 75 (were 4.5 / 60): with the Rampage swell the chopper pulls out, and the soak caught one spawning in view. */
-    spike: { aheadTime: 5.5, aheadMin: 75, tellAhead: 1.9, tellMax: 28, tell: 1.2, speedKeep: 0.7 },
+    spike: {
+      /** An oncoming lane with a car within this far past the strip counts as closed when it picks a lane (m). */
+      oncomingLook: 80,
+      aheadTime: 5.5,
+      aheadMin: 75,
+      tellAhead: 1.9,
+      tellMax: 28,
+      tell: 1.2,
+      speedKeep: 0.7
+    },
     /** Static roadblock (v0.3: cars slide in 2.0s, all lanes but one; the gap glows). */
-    roadblock: { aheadTime: 7.5, slideAhead: 1.9, slideMax: 28, tell: 2 },
+    roadblock: {
+      /** Its open-lane glow shows only within this far ahead of him (m): in the frame (2026-12-01). */
+      glowAhead: 60,
+      aheadTime: 7.5,
+      slideAhead: 1.9,
+      slideMax: 28,
+      tell: 2
+    },
     /**
      * Police chopper spotlight (v0.3 §11: cone sweeps 1.5s, marks your lane for units; change lanes
      * twice to shake it). It waits off the top of the frame until no other tell is live, sweeps in to
@@ -1044,7 +1064,9 @@ var TUNING = {
       dropLead: 1.2,
       leaveSpeed: 8,
       /** It looks this far ahead in its lane for something to steer round, or stop short of (m): never drives through a parked van (Mike, 2026-11-30). */
-      yieldLook: 14
+      yieldLook: 14,
+      /** It drops only when this close to its lane's centre (m): never mid lane change (2026-12-01). */
+      dropSettled: 0.35
     },
     /**
      * Caught (Mike, 2026-11-16: "the run doesn't end when police catch up"). Every segment, no Heat gate: while he
@@ -2291,6 +2313,15 @@ var Track = class {
    * Car carrier: a stalled car dropped into a lane at `s`, kept in order along the road (propsBetween
    * relies on it). Returns the new prop.
    */
+  /** A prop moved along the road (shoved clear of him): keep `props` sorted by s, which propsBetween relies on. */
+  resort(p) {
+    const i = this.props.indexOf(p);
+    if (i < 0) return;
+    this.props.splice(i, 1);
+    let j = this.props.length;
+    while (j > 0 && this.props[j - 1].s > p.s) j--;
+    this.props.splice(j, 0, p);
+  }
   drop(kind, s, d) {
     const def = PROP_DEFS[kind];
     const p = { id: this.propId++, kind, cls: def.cls, mat: def.mat, s, d, hl: def.hl, hw: def.hw, h: def.h, variant: this.rng.int(0, def.variants - 1), alive: true, segment: this.segmentAt(s).index, ...def.rampOnly ? { rampOnly: true } : {} };
@@ -2395,6 +2426,18 @@ var Escort = class {
     const near = [...this.track.propsBetween(s, s + E.hl + 6), ...this.solid(s, s + E.hl + 6)];
     return near.some((p) => p.alive && Math.abs(p.d - d) < p.hw + E.hw && p.s - p.hl > s && p.s - p.hl < s + E.hl * 2 + E.convoyGap) || this.oncomingIn(s, d);
   }
+  /** Something solid between this cruiser's nose and him in its lane: it can't be on his tail (2026-12-01: a cruiser
+   *  that had driven through a car counted as catching him; an unfair bust). */
+  between(c, g) {
+    const E = TUNING.escort;
+    return this.track.propsBetween(c.s + E.hl, g.s).some((p) => p.alive && Math.abs(p.d - c.d) < p.hw + E.hw && p.s > c.s);
+  }
+  /** Would a cruiser at (s, d) overlap anything solid? */
+  overlaps(s, d) {
+    const E = TUNING.escort;
+    const hit = (p) => p.alive && Math.abs(p.s - s) < p.hl + E.hl && Math.abs(p.d - d) < p.hw + E.hw;
+    return this.track.propsBetween(s - E.hl - 6, s + E.hl + 6).some(hit) || this.solid(s - E.hl - 6, s + E.hl + 6).some(hit);
+  }
   /** Returns ids of cruisers that joined this tick. */
   /**
    * Caught, by the escort (Mike, 2026-11-17: "sometimes I can still hold down for 5-10s and not get caught"):
@@ -2403,7 +2446,7 @@ var Escort = class {
    */
   tailing(g) {
     const C = TUNING.pursuit.caught;
-    return this.cruisers.some((c) => c.active && g.s - c.s <= C.escortGap + C.reach && Math.abs(c.d - g.d) < TUNING.lanes.width);
+    return this.cruisers.some((c) => c.active && !c.stuck && g.s - c.s <= C.escortGap + C.reach && Math.abs(c.d - g.d) < TUNING.lanes.width && !this.between(c, g));
   }
   step(dt, time, g) {
     const C = TUNING.pursuit.caught;
@@ -2440,6 +2483,7 @@ var Escort = class {
       const want = g.speed + clamp((gap - trail) / E.holdTau, -close, close);
       c.speed += (want - c.speed) * Math.min(1, dt / 0.25);
       c.speed = Math.max(0, c.speed);
+      const s0 = c.s;
       c.s += c.speed * dt;
       if (g.s - c.s < C.escortGap) {
         c.s = g.s - C.escortGap;
@@ -2448,8 +2492,9 @@ var Escort = class {
       const base = this.pathAt(c.s);
       const w = this.track.widthAt(c.s);
       let target = !lead && c.side !== 0 && !this.blocked(c.s, base + c.side) ? c.side : 0;
-      if (this.blockedAhead(c.s, base + target)) {
-        c.s -= c.speed * dt;
+      c.stuck = this.blockedAhead(s0, base + target) || this.overlaps(c.s, base + c.off) && !this.overlaps(s0, c.d);
+      if (c.stuck) {
+        c.s = Math.min(s0, g.s - C.escortGap);
         c.speed = 0;
       }
       c.off += clamp(target - c.off, -E.sideSpeed * dt, E.sideSpeed * dt);
@@ -2704,7 +2749,38 @@ var Pursuit = class {
     return this.fairWith(at, [lane], L);
   }
   /** Prototype: with `lanes` blocked at `at` too, is there still a line through from his lane? */
-  fairWith(at, lanes, L) {
+  /**
+   * A spike strip across `lane` at `at` still leaves him a way past (Mike, 2026-12-01: on a two-lane road it unrolled
+   * beside a car: an unavoidable hit without Rampage. "The player should never feel cheated"). An oncoming lane with a
+   * car coming counts as closed.
+   */
+  spikeFair(at, lane, self) {
+    const sim = this.sim;
+    const g = sim.giant;
+    const track = sim.track;
+    const L = track.lanesAt(at);
+    if (L < 2) return false;
+    const closed = [lane];
+    const tw = track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
+    if (tw) {
+      for (let l = 0; l < tw.split; l++) if (track.movers.some((m) => m.alive && m.oncoming && Math.abs(m.d - track.laneCenter(l)) < m.hw + 1 && m.s > g.s && m.s < at + TUNING.pursuit.spike.oncomingLook)) closed.push(l);
+    }
+    const t = Math.max(0, (at - g.s) / Math.max(1, g.speed));
+    for (const m of track.movers) {
+      if (!m.alive || m.oncoming || !m.mover?.active) continue;
+      const ms = m.s + (m.mover.v ?? 0) * t;
+      if (Math.abs(ms - at) < m.hl + 4) closed.push(Math.max(0, Math.min(L - 1, Math.floor(m.d / TUNING.lanes.width))));
+    }
+    return this.fairWith(at, closed, L, self);
+  }
+  /** The lane to unroll a strip across at `at`: `prefer` if it's clear and fair, else the nearest that is; -1 if none. */
+  spikeLane(at, prefer, self) {
+    const L = this.sim.track.lanesAt(at);
+    const order = Array.from({ length: L }, (_, l) => l).sort((a, b) => Math.abs(a - prefer) - Math.abs(b - prefer));
+    const tw = this.sim.track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
+    return order.find((l) => (!tw || l >= tw.split) && !this.propIn(l, at - 6, at + 6) && this.spikeFair(at, l, self)) ?? -1;
+  }
+  fairWith(at, lanes, L, ignore) {
     const sim = this.sim;
     const g = sim.giant;
     const W = TUNING.lanes.width;
@@ -2717,7 +2793,7 @@ var Pursuit = class {
       else rows.push({ ds, blocked: /* @__PURE__ */ new Set([l]) });
     };
     for (const p of sim.track.propsBetween(g.s + 2, at + 40)) if (p.alive && sim.rankOf(p) > rank) add(p.s, Math.max(0, Math.min(L - 1, Math.floor(p.d / W))));
-    for (const u of this.units) if (u.alive && u.unit !== "chopper" && u.unit !== "spike" && u.s > g.s + 2 && u.s < at + 40 && sim.rankOf(u) > rank) add(u.s, Math.max(0, Math.min(L - 1, Math.floor(u.d / W))));
+    for (const u of this.units) if (u.alive && u !== ignore && u.unit !== "chopper" && (u.unit !== "spike" || u.phase !== "approach") && u.s > g.s + 2 && u.s < at + 40 && (u.unit === "spike" || sim.rankOf(u) > rank)) add(u.s, Math.max(0, Math.min(L - 1, Math.floor(u.d / W))));
     for (const l of lanes) add(at, l);
     rows.sort((a, b) => a.ds - b.ds);
     return pathFrom(L, g.lane, rows);
@@ -3178,11 +3254,15 @@ var Pursuit = class {
         let near = Infinity;
         for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + C.yieldLook))
           if (p.alive && p.kind !== "scoop" && Math.abs(p.d - lc) < p.hw + u.hw && p.s - p.hl - (u.s + u.hl) > -u.hl * 2) near = Math.min(near, p.s - p.hl - (u.s + u.hl));
+        for (const o of this.units)
+          if (o !== u && o.alive && o.unit !== "chopper" && o.unit !== "cruiser" && Math.abs(o.d - lc) < o.hw + u.hw && o.s - o.hl - (u.s + u.hl) > -u.hl * 2 && o.s - o.hl - (u.s + u.hl) < C.yieldLook) near = Math.min(near, o.s - o.hl - (u.s + u.hl));
         return near;
       };
-      const gap = blockedAt(u.lane);
-      if (gap < C.yieldLook && Math.abs(u.d - track.laneCenter(u.lane)) < 0.3) {
-        const side = [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2);
+      const here = clamp(Math.round(u.d / W - 0.5), 0, track.lanesAt(u.s) - 1);
+      const gap = Math.min(blockedAt(u.lane), blockedAt(here));
+      if (gap < C.yieldLook) {
+        const settled = Math.abs(u.d - track.laneCenter(u.lane)) < 0.3;
+        const side = settled ? [u.lane - 1, u.lane + 1].find((l) => track.laneUsable(l, u.s) && track.laneUsable(l, u.s + C.yieldLook) && !track.movers.some((m) => m.oncoming && Math.abs(m.d - track.laneCenter(l)) < 2 && Math.abs(m.s - u.s) < 60) && blockedAt(l) >= C.yieldLook && Math.abs(track.laneCenter(l) - g.d) > u.hw + 2) : void 0;
         if (side !== void 0) u.lane = side;
         else u.speed = Math.min(u.speed, Math.max(0, gap - 1) / Math.max(dt, 1e-3) * 0.25);
       }
@@ -3191,7 +3271,7 @@ var Pursuit = class {
     this.carrierSteer(u, dt);
     {
       const c = track.laneCenter(u.lane);
-      for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + 40)) if (p.alive && p.s - g.s > C.offFrame && Math.abs(p.d - c) < p.hw + u.hw) p.alive = false;
+      for (const p of track.propsBetween(u.s - u.hl, u.s + u.hl + 40)) if (p.alive && p.kind !== "scoop" && p.s - g.s > C.offFrame && Math.abs(p.d - c) < p.hw + u.hw) p.alive = false;
     }
     if (u.phase !== "act") return;
     if (u.phaseT >= C.actMax) {
@@ -3207,9 +3287,17 @@ var Pursuit = class {
     const L = track.lanesAt(at);
     if (track.segmentAt(at).zone === "tunnel") return;
     const tw = track.twoWay.find((w) => at >= w.s0 && at <= w.s1);
-    const options = [u.lane, u.lane - 1, u.lane + 1].filter((l) => l >= (tw ? tw.split : 0) && l < L);
+    const own = clamp(Math.round(u.d / W - 0.5), 0, L - 1);
+    if (Math.abs(u.d - track.laneCenter(own)) > C.dropSettled) {
+      u.dropT = 0;
+      return;
+    }
+    const options = [own].filter((l) => l >= (tw ? tw.split : 0) && l < L);
+    const DEF = PROP_DEFS.car;
+    const landsClear = (lane) => !track.propsBetween(at - DEF.hl - 6, at + DEF.hl + 6).some((p) => p.alive && p.kind !== "scoop" && Math.abs(p.s - at) < p.hl + DEF.hl + 0.5 && Math.abs(p.d - track.laneCenter(lane)) < p.hw + DEF.hw + 0.4);
     for (let tries = 0; tries < options.length; tries++) {
       const lane = options[this.rng.int(0, options.length - 1)];
+      if (!landsClear(lane)) continue;
       const blocked = /* @__PURE__ */ new Set([lane]);
       for (const p2 of track.propsBetween(at - 5, at + 5)) if (p2.alive) blocked.add(Math.floor(p2.d / W));
       const police = this.solidBetween(at - 5, at + 5).filter((x) => x !== u);
@@ -3219,7 +3307,7 @@ var Pursuit = class {
       for (const x of police) blocked.add(Math.floor(x.d / W));
       if (blocked.size >= L) continue;
       if (TUNING.proto.on && !sim.inRampage && !this.dropFair(at, lane, L)) continue;
-      const p = track.drop("car", at, track.laneCenter(lane) + this.rng.range(-0.4, 0.4));
+      const p = track.drop("car", at, track.laneCenter(lane));
       sim.emitPublic({ type: "carrierDrop", carrierId: u.id, propId: p.id, s: p.s, d: p.d });
       break;
     }
@@ -3460,7 +3548,7 @@ var Pursuit = class {
     }
     u.s += u.speed * dt;
     for (const p of sim.track.propsBetween(u.s - u.hl - 3, u.s + u.hl + 3)) {
-      if (!p.alive || p.mover || Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
+      if (!p.alive || p.kind === "scoop" || Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
       if (p.cls !== "medium" && p.cls !== "light" && p.cls !== "heavy") continue;
       p.alive = false;
       sim.emitPublic({ type: "policeSmash", id: u.id, propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, speed: Math.max(u.speed, 6) });
@@ -3476,14 +3564,15 @@ var Pursuit = class {
     const g = sim.giant;
     const S = TUNING.pursuit.spike;
     let s = g.s + Math.max(S.aheadMin, g.speed * (S.aheadTime + 1.5));
-    for (let tries = 0; tries < 20 && this.propIn(g.lane, s - 6, s + 6); tries++) s += 3;
-    if (this.propIn(g.lane, s - 6, s + 6)) return false;
-    const u = this.make("barricade", "spike", s, sim.track.laneCenter(g.lane), g.lane);
+    let lane = this.spikeLane(s, g.lane);
+    for (let tries = 0; tries < 20 && lane < 0; tries++) lane = this.spikeLane(s += 3, g.lane);
+    if (lane < 0) return false;
+    const u = this.make("barricade", "spike", s, sim.track.laneCenter(lane), lane);
     u.solid = false;
     u.hl = 0.35;
     u.hw = 1.8;
     u.cls = "immovable";
-    sim.emitPublic({ type: "unitSpawn", id: u.id, kind: "spike", s, d: u.d, lanes: [g.lane] });
+    sim.emitPublic({ type: "unitSpawn", id: u.id, kind: "spike", s, d: u.d, lanes: [lane] });
     return true;
   }
   updateSpike(u) {
@@ -3491,11 +3580,13 @@ var Pursuit = class {
     const g = sim.giant;
     const S = TUNING.pursuit.spike;
     if (u.phase === "approach" && u.s - g.s <= Math.min(S.tellMax, g.speed * S.tellAhead + 2)) {
-      const lane = clamp(g.lane, 0, sim.track.lanesAt(u.s) - 1);
-      if (!this.propIn(lane, u.s - 6, u.s + 6)) {
-        u.lane = lane;
-        u.d = sim.track.laneCenter(lane);
+      const lane = this.spikeLane(u.s, clamp(g.lane, 0, sim.track.lanesAt(u.s) - 1), u);
+      if (lane < 0) {
+        u.alive = false;
+        return;
       }
+      u.lane = lane;
+      u.d = sim.track.laneCenter(lane);
       this.setPhase(u, "tell");
       sim.emitPublic({ type: "tell", id: u.id, kind: "spike", lane: u.lane, time: S.tell });
     } else if (u.phase === "tell" && u.phaseT >= S.tell) this.setPhase(u, "act");
@@ -3516,7 +3607,9 @@ var Pursuit = class {
     for (let tries = 0; tries < 30; tries++, s += 3) {
       const L = track.lanesAt(s);
       if (L < 2 || track.lanesAt(s - 12) !== L || track.lanesAt(s + 12) !== L) continue;
-      const all = Array.from({ length: L }, (_, i) => i);
+      const twr = track.twoWay.find((w2) => s >= w2.s0 && s <= w2.s1);
+      const all = Array.from({ length: L }, (_, i) => i).filter((l) => !twr || l >= twr.split);
+      if (all.length < 2) continue;
       if (force) {
         for (const p of track.propsBetween(s - 7, s + 7)) p.alive = false;
         const tw = track.twoWay.find((w2) => s >= w2.s0 && s <= w2.s1);
@@ -3525,13 +3618,14 @@ var Pursuit = class {
         for (const p of track.propsBetween(s - 40, s + 8)) if (Math.abs(p.d - track.laneCenter(gl)) < p.hw + 1.2) p.alive = false;
       }
       if (track.propsBetween(s - 7, s + 7).length) continue;
+      if (this.units.some((o) => o.alive && o.unit !== "chopper" && Math.abs(o.s - s) < o.hl + 12)) continue;
       const gaps = all.filter((l) => !this.propIn(l, s - 30, s + 8) && (!TUNING.proto.on || this.fairWith(s, all.filter((x) => x !== l), L)));
       if (!gaps.length) continue;
       const gap = gaps[this.rng.int(0, gaps.length - 1)];
       const grp = this.group++;
       const w = track.widthAt(s);
       const ids = [];
-      for (let lane = 0; lane < L; lane++) {
+      for (const lane of all) {
         if (lane === gap) continue;
         const left = lane < gap;
         void left;
@@ -3682,7 +3776,7 @@ var Pursuit = class {
       }
     }
     for (const p of track.propsBetween(u.s - u.hl - 3, u.s + u.hl + 3)) {
-      if (!p.alive) continue;
+      if (!p.alive || p.kind === "scoop") continue;
       if (Math.abs(p.s - u.s) >= p.hl + u.hl || Math.abs(p.d - u.d) >= p.hw + u.hw - 0.15) continue;
       if (p.cls === "medium" || p.cls === "light") {
         p.alive = false;
@@ -4024,7 +4118,7 @@ var Sim = class {
         c.speed = v;
       } });
     for (const u of this.pursuit.units)
-      if (u.alive && u.unit === "cruiser" && u.s < this.giant.s)
+      if (u.alive && u.unit === "cruiser" && u.s < this.giant.s + 20)
         cars.push({ s: u.s, d: u.d, hl: u.hl, hw: u.hw, speed: u.speed, yields: u.lost || !!u.backOff || u.phase === "leave", set: (s, v) => {
           u.s = s;
           u.speed = v;
@@ -4223,19 +4317,19 @@ var Sim = class {
     const segBefore = this.track.segmentAt(this.giant.s).index;
     const s0 = this.giant.s;
     this.advance(dt);
-    const dp = (this.giant.s - s0) * TUNING.rampage.distancePoints * TUNING.show.bankMult[this.giant.tier] * (TUNING.proto.on ? 1 + this.giant.sprint * TUNING.proto.sprintPoints : 1);
-    this.show.banked += dp;
-    this.stats.distancePoints += dp;
     this.stepLateral(dt);
     if (this.track.movers.length) this.track.stepMovers(dt, this.giant.s, this.giant.speed);
     if (this.track.shifters.length) this.track.stepShifters(dt, this.giant.s);
+    this.pursuit.step(dt);
     this.collide();
     this.judgePasses();
+    const dp = Math.max(0, this.giant.s - s0) * TUNING.rampage.distancePoints * TUNING.show.bankMult[this.giant.tier] * (TUNING.proto.on ? 1 + this.giant.sprint * TUNING.proto.sprintPoints : 1);
+    this.show.banked += dp;
+    this.stats.distancePoints += dp;
     const seg = this.track.segmentAt(this.giant.s);
     if (seg.index !== segBefore && seg.kind === "merge") this.emit({ type: "merge", from: seg.lanes0, to: seg.lanes1, s: seg.s0 });
     if (seg.index !== segBefore && seg.zoneStart) this.emit({ type: "zone", zone: seg.zone, name: seg.zoneName });
     if (seg.index !== segBefore && seg.landmark) this.emit({ type: "landmark", kind: seg.landmark, name: seg.landmarkName ?? "", s: seg.s0 });
-    this.pursuit.step(dt);
     this.stepFork();
     this.stepExit();
     const outnumbered = this.pursuit.chasing >= TUNING.show.outnumberedAt;
@@ -5039,6 +5133,7 @@ var Sim = class {
     const rank = this.smashRank();
     const near = this.track.propsBetween(g.s - r - 4, g.s + r + 4, this.near);
     for (const u of this.pursuit.solidBetween(g.s - r - 6, g.s + r + 6)) near.push(u);
+    let backed = false;
     for (const p of near) {
       if (!p.alive) continue;
       const cs = clamp(g.s, p.s - p.hl, p.s + p.hl);
@@ -5064,7 +5159,9 @@ var Sim = class {
       const unit = p.unit;
       const moving = unit === "cruiser" || unit === "rolling";
       const headOn = Math.abs(g.d - p.d) < p.hw + r * 0.5;
-      if (!moving && headOn && g.s < p.s) {
+      const pushedBack = !moving && headOn && g.s < p.s;
+      if (pushedBack) {
+        backed = true;
         g.s = Math.min(g.s, p.s - p.hl - Math.sqrt(Math.max(0, r * r - dd * dd)) - 0.01);
         if (unit) g.speed = Math.max(TUNING.giant.speedFloor, Math.min(g.speed, p.speed));
       }
@@ -5072,7 +5169,7 @@ var Sim = class {
       if (p.mover) p.mover.v = 0;
       p.judged = true;
       if (g.stumble > 0 || g.move === "knock") {
-        if (!unit && p.cls !== "immovable") this.shoveClear(p, r);
+        if (!pushedBack) this.separate(p, r);
         continue;
       }
       g.speed = Math.max(TUNING.giant.speedFloor, g.speed * TUNING.collision.bounceSpeedKeep);
@@ -5093,7 +5190,55 @@ var Sim = class {
       }
       this.beginMove("knock", toLane, TUNING.lanes.knockbackTime);
       this.emit({ type: "bounce", propId: p.id, cls: p.cls, s: p.s, d: p.d, toLane, speed: g.speed });
+      if (!pushedBack) this.separate(p, r);
     }
+    if (backed) {
+      for (const p of near) if (p.alive && p.s < g.s && this.rankOf(p) > rank) this.separate(p, r);
+    }
+  }
+  /**
+   * Outside Rampage he never ends a tick inside a vehicle (2026-12-01, RC). Penalties are separate (a stumble
+   * suppresses a second one); this only moves things apart, and never stops him (Law 1). A car is shoved sideways,
+   * else along the road out of his body; a police unit is moved off him the same way; only when neither has room does
+   * a car crumble (a visible smash, never a ghost). Something immovable is left to the knock-back, which carries him away.
+   */
+  separate(p, r) {
+    const g = this.giant;
+    if (!p.alive || p.cls === "immovable") return;
+    const inside = () => {
+      const ds = g.s - clamp(g.s, p.s - p.hl, p.s + p.hl), dd = g.d - clamp(g.d, p.d - p.hw, p.d + p.hw);
+      return ds * ds + dd * dd < r * r;
+    };
+    if (!inside()) return;
+    const unit = p;
+    if (unit.unit) {
+      const M = TUNING.collision.shoveMargin;
+      const dir = p.d >= g.d ? 1 : -1;
+      const side = g.d + dir * (r + p.hw + M);
+      const behind = g.s - r - p.hl - M;
+      const ahead = g.s + r + p.hl + M;
+      const free2 = (s, d) => !this.pursuit.solidBetween(s - p.hl - 8, s + p.hl + 8).some((o) => o !== p && o.alive && Math.abs(o.s - s) < o.hl + p.hl && Math.abs(o.d - d) < o.hw + p.hw) && !this.track.propsBetween(s - p.hl - 6, s + p.hl + 6).some((q) => q.alive && q.kind !== "scoop" && Math.abs(q.s - s) < q.hl + p.hl && Math.abs(q.d - d) < q.hw + p.hw);
+      const spots = [];
+      if (unit.unit === "rolling") spots.push([ahead, p.d]);
+      if (Math.abs(side - p.d) <= TUNING.collision.shoveMax && this.track.laneUsable(Math.round(side / TUNING.lanes.width - 0.5), p.s)) spots.push([p.s, side]);
+      spots.push(p.s <= g.s ? [behind, p.d] : [ahead, p.d], p.s <= g.s ? [ahead, p.d] : [behind, p.d]);
+      const at = spots.find(([s, d]) => free2(s, d)) ?? spots[0];
+      p.s = at[0];
+      p.d = at[1];
+      return;
+    }
+    if (this.shoveClear(p, r)) return;
+    const along = p.s >= g.s ? g.s + r + p.hl + TUNING.collision.shoveMargin : g.s - r - p.hl - TUNING.collision.shoveMargin;
+    const free = !this.track.propsBetween(along - p.hl - 6, along + p.hl + 6).some((q) => q !== p && q.alive && q.kind !== "scoop" && Math.abs(q.s - along) < q.hl + p.hl && Math.abs(q.d - p.d) < q.hw + p.hw);
+    if (free && Math.abs(along - p.s) <= TUNING.collision.shoveMax * 2) {
+      p.s = along;
+      p.shoved = true;
+      if (p.mover) p.mover.v = 0;
+      else this.track.resort(p);
+      return;
+    }
+    p.alive = false;
+    this.emit({ type: "smash", propId: p.id, cls: p.cls, mat: p.mat, s: p.s, d: p.d, across: false, speed: g.speed });
   }
   /** Shove a vehicle he's inside sideways, just clear of his body, if that spot is on the road and free. */
   shoveClear(p, r) {
@@ -5111,7 +5256,22 @@ var Sim = class {
     return true;
   }
   /** Where an unsmashable hit sends the giant: the previous lane, else the nearest clear one. */
+  /**
+   * Where an unsmashable hit sends him. First it avoids anything unbreakable as he is now (a roadblock cruiser,
+   * outside Rampage); when that leaves nowhere to go, the old rule (true immovables only), so he never bounces in place
+   * for good (Law 1; 2026-12-01: a three-lane roadblock held him still).
+   */
   knockLane(p) {
+    this.knockStrict = true;
+    const lane = this.knockLaneImpl(p);
+    if (lane !== this.giant.lane || !p.unit && p.cls !== "immovable") return lane;
+    this.knockStrict = false;
+    const loose = this.knockLaneImpl(p);
+    this.knockStrict = true;
+    return loose;
+  }
+  knockStrict = true;
+  knockLaneImpl(p) {
     const g = this.giant;
     const s0 = g.s - 2;
     const s1 = Math.max(p.s + p.hl, g.s) + TUNING.lanes.knockClearPast;
@@ -5123,9 +5283,22 @@ var Sim = class {
     const r0 = this.radius();
     const solidBeside = (lane) => {
       const c = this.track.laneCenter(lane);
-      return this.track.propsBetween(g.s - r0 - 4, g.s + r0 + 4).some((q) => q.alive && q.cls === "immovable" && Math.abs(q.d - c) < q.hw + 1 && Math.abs(q.s - g.s) < q.hl + r0);
+      const hit = (q) => q.alive && (this.knockStrict ? this.rankOf(q) === CLASS_RANK.immovable : q.cls === "immovable") && Math.abs(q.d - c) < q.hw + 1 && q.s - g.s < q.hl + r0 + 1 && g.s - q.s < q.hl + r0 + TUNING.lanes.knockBehind;
+      return this.track.propsBetween(g.s - r0 - 4, g.s + r0 + 4).some(hit) || this.pursuit.solidBetween(g.s - r0 - 12, g.s + r0 + 8).some(hit);
+    };
+    const phys = Math.max(0, Math.min(TUNING.lanes.max - 1, Math.floor(g.d / TUNING.lanes.width)));
+    const policeIn = (l) => {
+      const c = this.track.laneCenter(l);
+      return this.pursuit.solidBetween(g.s - r0 - 12, g.s + r0 + 8).some((u) => u.alive && this.rankOf(u) === CLASS_RANK.immovable && Math.abs(u.d - c) < u.hw + 1 && u.s - g.s < u.hl + r0 + 1 && g.s - u.s < u.hl + r0 + TUNING.lanes.knockBehind);
+    };
+    const throughPolice = (lane) => {
+      if (g.move === "change") {
+        for (let l = Math.min(lane, phys) + 1; l < Math.max(lane, phys); l++) if (policeIn(l)) return true;
+      }
+      return false;
     };
     const crossesUnit = (lane) => {
+      if (throughPolice(lane)) return true;
       for (let l = Math.min(lane, here) + 1; l < Math.max(lane, here); l++) {
         if (solidBeside(l)) return true;
         const c = this.track.laneCenter(l);
@@ -5135,13 +5308,13 @@ var Sim = class {
     };
     for (const lane of candidates) {
       if (lane === here && g.move !== "change") continue;
-      if (crossesUnit(lane)) continue;
+      if (crossesUnit(lane) || solidBeside(lane)) continue;
       if (this.laneClear(lane, s0, s1, false)) return lane;
     }
     let best = -1;
     let room = -Infinity;
     for (const lane of [here - 1, here + 1]) {
-      if (!this.track.laneUsable(lane, g.s) || solidBeside(lane)) continue;
+      if (!this.track.laneUsable(lane, g.s) || solidBeside(lane) || throughPolice(lane)) continue;
       const r = this.roomAhead(lane);
       if (r > room) {
         room = r;
