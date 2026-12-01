@@ -499,6 +499,10 @@ window.addEventListener('pagehide', () => {
 });
 function newRun(seed: number, segment = 0, upgrades: UpgradeId[] = [], levels: Partial<Record<AbilityId, number>> = {}, guided = false) {
   firstCardShown = false;
+  // The last run's district card goes (2026-12-01: after a restart it still read "District 2 of 5 · Saltmarsh Bridge":
+  // hidden under the recap, its animation never ended, so it replayed when the HUD came back).
+  districtEl.classList.remove('in');
+  districtEl.innerHTML = '';
   firstRampAt = -1;
   forkSwap = null; // a fork wipe from the last broadcast never swaps this one's road
   forkWipe.classList.remove('in');
