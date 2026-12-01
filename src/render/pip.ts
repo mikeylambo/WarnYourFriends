@@ -60,6 +60,9 @@ export class ViewerVideo {
     this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.t <= 0) return;
     this.t -= dt;
+    // He's run out of the phone's shot (past it, or off up the sign-off ramp): end the clip, never film empty road.
+    const dx = giant.x - this.spot.x, dz = giant.z - this.spot.z;
+    if (dx * dx + dz * dz > TUNING.coverage.pipMaxDist ** 2) this.t = 0;
     if (this.t <= 0) {
       this.frame.hidden = true;
       return;

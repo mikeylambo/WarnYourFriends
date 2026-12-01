@@ -1261,6 +1261,8 @@ var TUNING = {
   },
   /** Phase 2 broadcast escalation (presentation). */
   coverage: {
+    /** Viewer video ends early once he's this far from the phone filming it (m): it was filming empty road at the sign-off (2026-12-01). */
+    pipMaxDist: 40,
     /** §4 cold open: the traffic cam holds this long before the chopper finds him. */
     coldOpen: 2.2,
     /** The anchor desk split screen holds this long when a higher tier hits. */

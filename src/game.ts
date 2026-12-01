@@ -50,6 +50,8 @@ const PROTO = !new URLSearchParams(location.search).has('classic');
 const PLAYTEST = new URLSearchParams(location.search).has('playtest');
 /** No brake in the pivot loop (TUNING.proto.noBrake): its prompts, hints and binds are hidden. */
 const NOBRAKE = PROTO && TUNING.proto.noBrake;
+/** The padlock, drawn (2026-12-01: the 🔒 emoji read as a placeholder next to the painted art). */
+const LOCK_SVG = '<svg class="lk" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="4" y="10" width="16" height="12" rx="1.5" fill="currentColor"/><rect x="11" y="14" width="2" height="4" fill="var(--lk-hole, #1a1020)"/></svg>';
 /** A 0–1 volume as a percent label. */
 const pct = (v: unknown) => `${Math.round((typeof v === 'number' ? v : 1) * 100)}%`;
 if (PROTO) {
@@ -828,13 +830,13 @@ function openPreShow(): Promise<boolean> {
       const req = a.requires ? P.storyAsks.find((x) => x.id === a.requires) : null;
       const reward = a.unlock ? `Unlocks ${P.mods[a.unlock].label}` : '';
       const sub = locked ? `First: ${req?.text.replace('{n}', String(req.n)) ?? ''}` : [done ? 'Done before' : '', reward].filter(Boolean).join(' · ');
-      return `<button class="go alt ask t${a.tier}${on ? ' on' : ''}${locked ? ' locked' : ''}" data-a="${a.id}" ${locked ? 'disabled' : ''}><em>${tierName[a.tier]}</em><b>${esc(a.text.replace('{n}', String(a.n)))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}<i>${locked ? '🔒' : on ? '✓' : ''}</i></button>`;
+      return `<button class="go alt ask t${a.tier}${on ? ' on' : ''}${locked ? ' locked' : ''}" data-a="${a.id}" ${locked ? 'disabled' : ''}><em>${tierName[a.tier]}</em><b>${esc(a.text.replace('{n}', String(a.n)))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}<i>${locked ? LOCK_SVG : on ? '✓' : ''}</i></button>`;
     };
     const mods = Object.entries(P.mods).map(([id, m]) => {
       const open = PLAYTEST || modUnlocked(profile, id); // ?playtest=1: every mod open to try
       const on = profile.mods.includes(id);
       const by = P.storyAsks.find((a) => a.unlock === id);
-      return `<button class="go alt mod${on ? ' on' : ''}" data-m="${id}" ${open ? '' : 'disabled'}>${MOD_ART[id] ? `<img class="mthumb" src="${MOD_ART[id]}" alt="">` : ''}<b>${esc(m.label)}</b><small>${open ? `${esc(m.how)} · ×${m.score}` : `🔒 ${esc(by?.text.replace('{n}', String(by.n)) ?? '')}`}</small></button>`;
+      return `<button class="go alt mod${on ? ' on' : ''}" data-m="${id}" ${open ? '' : 'disabled'}>${MOD_ART[id] ? `<img class="mthumb" src="${MOD_ART[id]}" alt="">` : ''}<b>${esc(m.label)}</b><small>${open ? `${esc(m.how)} · ×${m.score}` : `${LOCK_SVG} ${esc(by?.text.replace('{n}', String(by.n)) ?? '')}`}</small></button>`;
     }).join('');
     const mult = profile.mods.reduce((k, m) => k * P.mods[m].score, 1);
     recapEl.innerHTML = `<div class="card briefing preshow">
@@ -903,7 +905,7 @@ function openAwards(): Promise<void> {
         const pic = portraits[id];
         const left = by && !open ? `${fmt(Math.min(by.n, C[by.stat]))} / ${fmt(by.n)}` : '';
         return `<button class="go alt outfit${profile.outfit === id ? ' on' : ''}${open ? '' : ' locked'}" data-o="${id}" ${open ? '' : 'disabled'}>
-          <span class="pic">${pic ? `<img src="${pic}" alt="">` : ''}${O.plate !== null ? '<i class="tag">ARMOR</i>' : ''}${open ? '' : '<i class="lock">🔒</i>'}</span>
+          <span class="pic">${pic ? `<img src="${pic}" alt="">` : ''}${O.plate !== null ? '<i class="tag">ARMOR</i>' : ''}${open ? '' : `<i class="lock">${LOCK_SVG}</i>`}</span>
           <b>${esc(O.label)}</b>${open ? (profile.outfit === id ? '<small>Wearing</small>' : '') : `<small>${esc(by?.title ?? '')} · ${left}</small>`}</button>`;
       })
       .join('');
@@ -1476,6 +1478,7 @@ function present(e: SimEvent) {
       if (e.cause !== 'rampage' && e.delta > 0) gainFlash();
       break;
     case 'ram':
+      if (!attract) audio.sting('ram');
       if (!e.hit) runStats.dodged++;
       pip.trigger(sim, sim.show.tier);
       break;
@@ -1532,9 +1535,18 @@ function present(e: SimEvent) {
     case 'zone': {
       // Story run: a title card as he enters each district (never covers the road; fades on its own).
       const d = PROTO && !replay ? sim.track.segmentAt(sim.giant.s).district : undefined;
-      if (d !== undefined && !attract) showDistrict(d);
+      if (d !== undefined && !attract) {
+        showDistrict(d);
+        audio.sting('district');
+      }
       break;
     }
+    case 'landmark':
+      if (!attract && !replay) audio.sting('landmark');
+      break;
+    case 'exitMissed':
+      if (!attract) audio.sting('exitMissed');
+      break;
     case 'exitOpen':
       highway.rebuild([e.segment - 1, e.segment, e.segment + 1, e.segment + 2]);
       break;
@@ -1568,6 +1580,7 @@ function present(e: SimEvent) {
       }
       break;
     case 'signOff': {
+      pip.reset(); // the outro is the station's own shot
       const ex = sim.exit;
       const seg = ex ? sim.track.segments.find((x) => x.index === ex.segment) : undefined;
       // Start the outro where he is, moving as he was (a lane change onto the ramp keeps its sideways speed).
@@ -2418,7 +2431,6 @@ app = await createGameApp({
           { tab: 'game', id: 'wyf-stats', label: `Share Anonymous Play Stats: ${onOff(settings.telemetry)}`, description: 'How broadcasts end and where they stop. No names, ids or scores.' },
           { tab: 'game', id: 'wyf-auto', label: `Auto Rampage: ${onOff(settings.autoRampage)}`, description: 'Rampage fires by itself the moment the audience is full' },
           { tab: 'game', id: 'wyf-speed', label: `Game Speed: ${Math.round(settings.gameSpeed * 100)}%`, description: 'Slower gives more time to react. Below 100% scores stay off the leaderboard' },
-          { tab: 'game', id: 'wyf-howto', label: 'How to Play' },
           { tab: 'game', id: 'wyf-tips', label: 'Replay Tips', description: 'Show the in-game control tips again' },
           // Playtest (Mike, 2026-11-17: "missed copying the run data"): every broadcast's numbers, any time. ?playtest=1 only.
           ...(PLAYTEST ? [{ tab: 'game' as SettingsTab, id: 'wyf-playdata', label: 'Copy Play Data', description: 'Copies every broadcast you have played (or saves a file)' }] : []),
@@ -2759,6 +2771,8 @@ function frame(now: number) {
   }
   // Back (Esc / B / Circle) closes How to Play.
   if (briefingClose && !input.capturing && app?.shell.input.wasPressed('ui_back') && recapArmed()) briefingClose();
+  // Back (pad B, Esc) on the recap goes to the menu, as on every other screen (2026-12-01, controller parity).
+  else if (!briefingClose && !input.capturing && !recapEl.hidden && recapArmed() && app?.shell.input.wasPressed('ui_back')) $<HTMLButtonElement>('tomenu')?.click();
   // Controller parity on the recap: left/right to move, A to choose.
   if (!recapEl.hidden && app && !input.capturing && !(document.activeElement instanceof HTMLInputElement)) {
     const btns = ([...recapEl.querySelectorAll('button')] as HTMLButtonElement[]).filter((b) => !b.disabled && b.id !== 'playdata');

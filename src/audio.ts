@@ -853,6 +853,26 @@ export class Audio {
   }
 
   /** §25/§26 BREAKING stinger: a short brass-like stab on the music bus. */
+  /**
+   * Short cues for moments that were silent (2026-12-01, RC pass). `district`: a station stab under the district card;
+   * `landmark`: a light two-note chime; `exitMissed`: a falling wah; `ram`: a tyre scrape as a cruiser swerves in.
+   */
+  sting(kind: 'district' | 'landmark' | 'exitMissed' | 'ram') {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    if (kind === 'district') {
+      this.play('whoosh', 0.35, 0.8, 0.02);
+      for (const [i, f] of [392, 493.88, 587.33].entries()) this.tone(t + 0.08 + i * 0.07, 0.35, f, f, 0.045, 'sawtooth');
+      this.tone(t + 0.3, 0.6, 783.99, 783.99, 0.05, 'triangle');
+    } else if (kind === 'landmark') {
+      this.tone(t, 0.25, 659.25, 659.25, 0.04, 'triangle');
+      this.tone(t + 0.12, 0.35, 987.77, 987.77, 0.04, 'triangle');
+    } else if (kind === 'exitMissed') {
+      this.tone(t, 0.5, 330, 150, 0.07, 'sawtooth');
+      this.tone(t + 0.25, 0.6, 247, 110, 0.06, 'sawtooth');
+    } else if (!this.play('scrape', 0.5, 1.35, 0.03)) this.tone(t, 0.3, 900, 600, 0.04, 'sawtooth');
+  }
+
   breaking() {
     if (!this.ready) return;
     this.duck(SPATIAL.duckDepth, SPATIAL.duckHold);
