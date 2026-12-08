@@ -79,6 +79,28 @@ for (const k of SFX_KINDS) {
   KNOBS.push(knob(`sfx.${k}`, k, SFX_GROUP[k] ?? 'Movement and impacts', 0, { min: -30, preview: PREVIEW[k] }));
 }
 
+/** Mike's mix, round 1 (2026-12-08, wyf-mix_2.json from the panel): these are now the shipped defaults. */
+const SHIPPED: Record<string, number> = {
+  'bus.sfx': 0.5,
+  'music.theme': -40,
+  'music.title': 2,
+  'amb.sirenWail': 0,
+  'sfx.foot': -1.5,
+  'sfx.smash-light': -6.5,
+  'sfx.smash-medium': -12,
+  'sfx.smash-heavy': -7.5,
+  'sfx.land': -7.5,
+  'sfx.chain-tick': -4.5,
+  'sfx.chain-bank': -4.5,
+  'sfx.chain-drop': -6.5,
+  'sfx.gear-tick': -8.5,
+  'sfx.honk': -3,
+  'sfx.tell-chopper': -5.5,
+  'sfx.tell-carrier': -3,
+  'sfx.spotlight-lock': -5,
+};
+for (const k of KNOBS) if (k.id in SHIPPED) k.def = SHIPPED[k.id];
+
 const STORE = 'wyf.mix.v1';
 const DEFAULTS: Record<string, number> = {};
 /** Current values, by knob id (and, for kinds without a knob, `sfx.<kind>` stays 0 unless imported). */

@@ -1028,6 +1028,10 @@ html.replay #rampslam, html.title #rampslam { display: none; }
 /* Lost graphics context: a station card until the picture comes back (review: WebGL context loss). */
 #standby { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: repeating-linear-gradient(90deg, #c8c8c8 0 14.28%, #c8c800 0 28.56%, #00c8c8 0 42.84%, #00c800 0 57.12%, #c800c8 0 71.4%, #c80000 0 85.68%, #0000c8 0 100%); }
 #standby[hidden] { display: none; }
+#golive { position: fixed; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 60; background: var(--wyf-ink, #1e1821); color: var(--wyf-cream, #ece0c8); border-left: 6px solid var(--red); padding: 10px 22px; font-weight: 800; letter-spacing: 0.12em; animation: golive-blink 1.2s ease-in-out infinite; }
+#golive[hidden] { display: none; }
+@keyframes golive-blink { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { #golive { animation: none; } }
 #standby .card { background: var(--wyf-ink, #1e1821); color: var(--wyf-cream, #ece0c8); padding: 22px 34px; text-align: center; display: grid; gap: 6px; clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%); }
 #standby b { font: italic 900 30px/1 var(--f-head, sans-serif); letter-spacing: 0.06em; }
 #standby span { font: 700 15px/1.3 var(--f-head, sans-serif); }
@@ -1439,7 +1443,7 @@ html.touch #gears .nm { font-size: 26px; }
 html.touch #gears.ready .nm { font-size: 18px; }
 /* Audio mix panel (M, ?mix=1 or ?playtest=1). */
 #mix {
-  position: absolute; top: 56px; left: 8px; width: 330px; max-height: calc(100% - 120px); overflow: auto; z-index: 30;
+  position: absolute; top: 56px; left: 8px; width: 330px; max-height: calc(100% - 120px); overflow: auto; z-index: 50; /* above the menus and pause (z 40): mix from any screen, 2026-12-08 */
   background: rgba(20, 8, 36, 0.92); color: var(--paper); padding: 8px 10px; border-radius: 4px;
   font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -1448,6 +1452,7 @@ html.touch #gears.ready .nm { font-size: 18px; }
 #mix .mix-head span { opacity: 0.6; flex: 1; }
 #mix button { background: var(--bone); color: var(--ink); border: 0; padding: 3px 8px; font: inherit; font-weight: 700; cursor: pointer; }
 #mix button:disabled { opacity: 0.25; cursor: default; }
+#mix button.on { background: var(--red, #c8322a); color: #fff; }
 #mix .mix-note { opacity: 0.6; margin-bottom: 4px; }
 #mix h4 { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bone); }
 #mix label { display: grid; grid-template-columns: 1fr 26px 90px 48px; gap: 6px; align-items: center; margin: 3px 0; }

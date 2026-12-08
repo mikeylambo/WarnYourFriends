@@ -6,7 +6,7 @@ import { Sim } from './sim/sim';
 import { Bot } from './sim/bot';
 import { NO_INPUT, type SimEvent, type SimInput } from './sim/types';
 import { HighwayView } from './render/highway';
-import { GiantView } from './render/giant';
+import { GiantView, giantModelReady } from './render/giant';
 import { CameraRig, Director, cutTriggerFor, type CameraTarget, type CutDecision } from './render/camera';
 import { PALETTE, type TimeOfDay } from './render/palette';
 import { Lighting, timeOfDayAt } from './render/lighting';
@@ -376,7 +376,14 @@ let bot: Bot | null = null;
 const audio = new Audio();
 /** Audio mix panel (M): ?mix=1 or ?playtest=1. Levels live in mix.ts; the panel exports the changed ones as JSON. */
 const MIXPANEL = new URLSearchParams(location.search).has('mix') || new URLSearchParams(location.search).has('playtest');
-const mixPanel = mountMixPanel(audio);
+/** The mix panel's Autopilot drove this broadcast at some point: it never counts (awards, unlocks, board, telemetry). */
+let autopiloted = false;
+const mixPanel = mountMixPanel(audio, (on) => {
+  if (!started || attract || !sim.live) return false;
+  bot = on ? new Bot(sim) : null;
+  if (on) autopiloted = true;
+  return on;
+});
 if (new URLSearchParams(location.search).has('mix')) mixPanel.toggle();
 // The audience bar is the RAMPAGE button on touch (Mike, 2026-11-25: one object, the meter and the action).
 const input = new Input(canvas, $('gears'), $('btn-pause'), $('btn-ability'), document.getElementById('btn-ability2'));
@@ -507,7 +514,7 @@ function bankBroadcast() {
   // Story: finished asks unlock things (the sim already multiplied the score for traffic mods).
   newUnlocks = [];
   modMult = sim.modMult; // the sim banked it when the broadcast ended
-  if (!bot && simOpts.asks) {
+  if (!bot && !autopiloted && simOpts.asks) {
     for (const a of sim.asks.list) if (a.done && !profile.asksDone.includes(a.id)) {
       profile.asksDone.push(a.id);
       const u = TUNING.proto.storyAsks.find((x) => x.id === a.id)?.unlock;
@@ -516,7 +523,7 @@ function bankBroadcast() {
   }
   if (run) run.finishSegment(sim.show);
   // The Local News Awards: this segment's tally (a player's, not the bot's).
-  newAwards = bot
+  newAwards = bot || autopiloted
     ? []
     : record(profile, { signedOff: sim.show.state === 'cleared', policeWrecked: runStats.crashes, objects: sim.stats.smashes + runStats.crashes, segment: PROTO ? (sim.track.segmentAt(sim.giant.s).district ?? 0) + 1 : run ? run.segment + 1 : 1, runWon: run?.phase === 'won' });
   // Editions are off (Mike, 2026-11-19): every run is the Evening News.
@@ -559,6 +566,8 @@ function newRun(seed: number, segment = 0, upgrades: UpgradeId[] = [], levels: P
   endedFor = -1;
   recapShown = false;
   banked = false;
+  autopiloted = false;
+  mixPanel.syncAutopilot(false);
   outro = null;
   document.documentElement.classList.remove('ended');
   hideRecap();
@@ -1307,7 +1316,7 @@ function showRecap() {
   if (boardEl) {
     // A road the station never issued, or one it has since forgotten, can't rank: say so rather than fail the post.
     const unissued = lb.mode !== 'daily' && !ticketFresh(lb.issuedAt) ? 'Unranked road: the station didn’t issue it (offline, or it sat too long), so this score stays off the board.' : null;
-    const blocked = lbBlocked() ?? unissued;
+    const blocked = (autopiloted ? 'Autopilot drove this broadcast (mix panel), so it stays off the board.' : null) ?? lbBlocked() ?? unissued;
     const sub: Submission | null = blocked || lb.segments.length === 0
       ? null
       : { mode: lb.mode, seed: lb.seed, growth: simOpts.growth, segments: lb.segments, buys: lb.buys, pool: lb.pool, ...(lb.guided ? { guided: true } : {}), ...(lb.edition ? { edition: lb.edition } : {}), ...(lb.day !== undefined ? { day: lb.day } : {}), ...(simOpts.asks ? { asks: simOpts.asks } : {}), ...(simOpts.mods ? { mods: simOpts.mods } : {}), claimed: Math.round(run ? run.earned : sim.show.banked) };
@@ -2375,9 +2384,21 @@ const wyfAssembly = (shell: SLUWebShell<CoreSettings>): FrameAssembly => {
   return { id: 'wyf', frame, modules: [], install: () => shell.modes.register(frame.modes) };
 };
 const onOff = (b: boolean) => (b ? 'On' : 'Off');
+/** Shown while Go Live waits on his model (a slow connection). */
+const goingLive = Object.assign(document.createElement('div'), { id: 'golive', hidden: true, innerHTML: '<b>GOING LIVE…</b>' });
+document.body.appendChild(goingLive);
 const rendererAdapter: RendererAdapter = {
   id: 'wyf-three',
-  loadLevel: (id) => beginBroadcast(id),
+  // Never live without him on screen: wait for his model first (instant once it's in; 2026-12-08).
+  loadLevel: async (id) => {
+    // Dev/test flags (?bot, ?autostart) go straight in as before: their checks wait on the model themselves.
+    if (flags.bot || flags.autostart) return beginBroadcast(id);
+    const tag = setTimeout(() => (goingLive.hidden = false), TUNING.giantModel.loadTag * 1000);
+    await giantModelReady(TUNING.giantModel.loadWait * 1000);
+    clearTimeout(tag);
+    goingLive.hidden = true;
+    beginBroadcast(id);
+  },
   unloadLevel: () => enterAttract(),
   suspend: () => setPaused(true),
   resume: () => setPaused(false),
@@ -2784,9 +2805,9 @@ function frame(now: number) {
       if (run?.phase === 'meeting') app?.shell.session.setPhase('playing'); // the run goes on after the meeting
       else {
         app?.shell.session.setPhase('results');
-        statsReady = recordStats();
+        statsReady = autopiloted ? null : recordStats();
       }
-      if (!bot && !flags.stepMode)
+      if (!bot && !autopiloted && !flags.stepMode)
         track({ t: 'end', mode: lb.mode, reason: run?.phase === 'won' ? 'won' : sim.show.state === 'cleared' ? 'cleared' : sim.show.reason === 'pin' && sim.show.pinCause === 'caught' ? 'caught' : (sim.show.reason ?? 'ratings'), district: sim.track.segmentAt(sim.giant.s).district ?? 0, secs: Math.round(sim.time), firstRamp: Math.round(firstRampAt), mods: simOpts.mods?.length ?? 0, guided: !!simOpts.guided });
       if (!flags.stepMode) dissolveOut();
       // Tonight's top moment first, then the recap.

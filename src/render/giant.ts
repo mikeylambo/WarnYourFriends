@@ -3,7 +3,7 @@ import { TUNING, type OutfitId } from '../tuning';
 import type { GaitFrame, Vec3 } from '../anim/gait';
 import { PALETTE } from './palette';
 import { blobTexture, rimToon, rimToonMap } from './toon';
-import { GiantModel } from './giantModel';
+import { GiantModel, preloadGiant } from './giantModel';
 import giantUrl from '../assets/giant/giant.glb?url';
 
 /**
@@ -267,10 +267,20 @@ export class GiantView {
       // follows. The cape waits for the model too, so nothing shows half-built.
       for (const o of [this.root, this.legs, ...this.braid]) o.traverse((m) => (m as THREE.Mesh).isMesh && (m.visible = false));
       this.cape.visible = false;
-      this.model.load(giantUrl, () => {
-        this.cape.visible = true;
-        done(true);
-      });
+      this.model.load(
+        giantUrl,
+        () => {
+          this.cape.visible = true;
+          done(true);
+        },
+        () => {
+          // No model (offline, a failed download): draw the greybox rig rather than nothing (2026-12-08: he was
+          // invisible for the whole broadcast).
+          for (const o of [this.root, this.legs, ...this.braid]) o.traverse((m) => (m as THREE.Mesh).isMesh && (m.visible = true));
+          this.cape.visible = true;
+          done(false);
+        },
+      );
       setTimeout(() => done(this.model.loaded), 20000);
     }
   }
@@ -552,4 +562,19 @@ export class GiantView {
     this.capeGeo.computeVertexNormals();
     this.capeGeo.computeBoundingSphere();
   }
+}
+
+/**
+ * The giant's model has loaded, or failed (the greybox stands in), or `ms` passed: Go Live waits on this, so a
+ * broadcast never starts with nothing of him drawn (2026-12-08: on a slow connection the first seconds of a run
+ * had no giant). True only when the model is in.
+ */
+export function giantModelReady(ms: number): Promise<boolean> {
+  return Promise.race([
+    preloadGiant(giantUrl).then(
+      () => true,
+      () => false,
+    ),
+    new Promise<boolean>((r) => setTimeout(() => r(false), ms)),
+  ]);
 }

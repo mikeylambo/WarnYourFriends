@@ -6,7 +6,7 @@ import { KNOBS, MIX, importMix, mixChanged, onMixChange, resetMix, setMix } from
  * code plays it); ▶ plays a sound the way the game does. Changes apply live and stay in this browser; Copy / Save
  * export only the knobs you moved, as JSON, and Paste applies one. Send the JSON back and it becomes the defaults.
  */
-export function mountMixPanel(audio: Audio): { toggle(): void } {
+export function mountMixPanel(audio: Audio, autopilot?: (on: boolean) => boolean): { toggle(): void; syncAutopilot(on: boolean): void } {
   const el = document.createElement('div');
   el.id = 'mix';
   el.hidden = true;
@@ -22,7 +22,22 @@ export function mountMixPanel(audio: Audio): { toggle(): void } {
   const save = btn('Save');
   const paste = btn('Paste');
   const reset = btn('Reset');
-  head.append(copy, save, paste, reset);
+  // Autopilot (2026-12-08, Mike: "hard to mix because I had to play"): the bot drives this broadcast so you can mix
+  // with both hands; a run it touched never counts (no awards, unlocks or board post).
+  const auto = btn('Autopilot');
+  auto.title = 'The bot drives this broadcast while you mix (the run won\u2019t count)';
+  const showAuto = (on: boolean) => {
+    auto.classList.toggle('on', on);
+    auto.textContent = on ? 'Autopilot ON' : 'Autopilot';
+  };
+  auto.addEventListener('click', () => {
+    if (!autopilot) return;
+    const want = !auto.classList.contains('on');
+    const on = autopilot(want);
+    showAuto(on);
+    if (want && !on) flash(auto, 'Go live first');
+  });
+  head.append(auto, copy, save, paste, reset);
   const note = document.createElement('div');
   note.className = 'mix-note';
   note.textContent = 'dB: 0 is as shipped. Type a value (Enter), or arrow keys on a slider or box (Shift ×10). ▶ plays it like the game does.';
@@ -143,6 +158,9 @@ export function mountMixPanel(audio: Audio): { toggle(): void } {
   return {
     toggle() {
       el.hidden = !el.hidden;
+    },
+    syncAutopilot(on: boolean) {
+      showAuto(on);
     },
   };
 }

@@ -120,7 +120,7 @@ export class GiantModel {
   private segLen = new Map<THREE.Bone, number>();
   private p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
-  load(url: string, onReady: () => void) {
+  load(url: string, onReady: () => void, onFail: () => void = () => {}) {
     const make = (src: THREE.Object3D) => {
       try {
         this.build(cloneSkinned(src));
@@ -128,6 +128,7 @@ export class GiantModel {
         onReady();
       } catch (e) {
         console.warn('Giant model rejected:', e);
+        onFail();
       }
     };
     const have = ready.get(url);
@@ -137,7 +138,10 @@ export class GiantModel {
         ready.set(url, src);
         make(src);
       },
-      (e) => console.warn('Giant model failed to load:', e),
+      (e) => {
+        console.warn('Giant model failed to load:', e);
+        onFail();
+      },
     );
   }
 

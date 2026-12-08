@@ -292,6 +292,10 @@ export const TUNING = {
   shoulderAnim: { time: 0.5, windup: 0.18, strikeEnd: 0.6, twistBack: 0.45, twistDrive: -1.15, leanDrive: 0.55, leanBack: -0.12, drop: 0.22, armTuck: 1.25, armFling: 1.1 },
 
   giantModel: {
+    /** Go Live waits at most this long (s) for his model on a slow connection; past it the run starts (the greybox stands in if it failed). */
+    loadWait: 15,
+    /** A wait longer than this (s) shows GOING LIVE… so a slow connection doesn't read as frozen. */
+    loadTag: 0.25,
     /** Cape clasp height on the torso (m, torso space; the far corner 0.2 higher). 1.6 put its top edge at head height
      *  from behind with his forward lean, so only the top of his head showed (Mike, 2026-11-27); 1.3 sits between
      *  the shoulder blades (1.2 was the low back). */
