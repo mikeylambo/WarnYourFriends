@@ -79,24 +79,34 @@ for (const k of SFX_KINDS) {
   KNOBS.push(knob(`sfx.${k}`, k, SFX_GROUP[k] ?? 'Movement and impacts', 0, { min: -30, preview: PREVIEW[k] }));
 }
 
-/** Mike's mix, round 1 (2026-12-08, wyf-mix_2.json from the panel): these are now the shipped defaults. */
+/** Mike's mix (the panel's exports): round 1 wyf-mix_2.json, round 2 wyf-mix_4.json on top (2026-12-08). The shipped defaults. */
 const SHIPPED: Record<string, number> = {
-  'bus.sfx': 0.5,
+  'bus.sfx': 0,
   'music.title': 2,
   'amb.sirenWail': 0,
   'sfx.foot': -1.5,
   'sfx.smash-light': -6.5,
   'sfx.smash-medium': -12,
-  'sfx.smash-heavy': -7.5,
+  'sfx.smash-heavy': -10,
   'sfx.land': -7.5,
   'sfx.chain-tick': -4.5,
   'sfx.chain-bank': -4.5,
   'sfx.chain-drop': -6.5,
   'sfx.gear-tick': -8.5,
-  'sfx.honk': -3,
-  'sfx.tell-chopper': -5.5,
+  'sfx.honk': -1.5,
+  'sfx.tell-chopper': -8.5,
   'sfx.tell-carrier': -3,
-  'sfx.spotlight-lock': -5,
+  'sfx.spotlight-lock': -7.5,
+  'bus.music': 2.5,
+  'music.theme': 5.5,
+  'music.busted': 2.5,
+  'music.signOff': 6.5,
+  'sting.exitMissed': 8.5,
+  'sfx.scrape': -1,
+  'sfx.whoosh': -3.5,
+  'sfx.whoop': -2,
+  'sfx.tell-cruiser': -3,
+  'sfx.tell-rolling': -4
 };
 for (const k of KNOBS) if (k.id in SHIPPED) k.def = SHIPPED[k.id];
 
