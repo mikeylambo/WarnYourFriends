@@ -1355,6 +1355,9 @@ function endBroadcast(how: 'signOff' | 'busted') {
   audio.ending(how === 'signOff');
   if (how === 'busted') document.documentElement.classList.add('ended');
   bot = null;
+  // Out of 'playing' now, not when the recap comes up (RC 2026-12-08: Esc/Start in the outro opened Pause, and Quit
+  // or Restart there threw away a finished broadcast: no awards, no board post).
+  if (!attract) app?.shell.session.setPhase('results');
 }
 
 function present(e: SimEvent) {
@@ -2767,7 +2770,8 @@ function frame(now: number) {
       // Editions are off (Mike, 2026-11-19): every run is the Evening News.
       editionUnlocked = -1;
       saveProfile(profile);
-      if (run?.phase !== 'meeting') {
+      if (run?.phase === 'meeting') app?.shell.session.setPhase('playing'); // the run goes on after the meeting
+      else {
         app?.shell.session.setPhase('results');
         statsReady = recordStats();
       }
