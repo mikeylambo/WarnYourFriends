@@ -1443,19 +1443,22 @@ html.touch #gears .nm { font-size: 26px; }
 html.touch #gears.ready .nm { font-size: 18px; }
 /* Audio mix panel (M, ?mix=1 or ?playtest=1). */
 #mix {
-  position: absolute; top: 56px; left: 8px; width: 330px; max-height: calc(100% - 120px); overflow: auto; z-index: 50; /* above the menus and pause (z 40): mix from any screen, 2026-12-08 */
-  background: rgba(20, 8, 36, 0.92); color: var(--paper); padding: 8px 10px; border-radius: 4px;
+  position: absolute; top: 56px; right: 8px; width: 340px; max-height: calc(100% - 120px); overflow-x: hidden; overflow-y: auto; z-index: 50; /* right side: the menus are on the left (2026-12-08) */ /* above the menus and pause (z 40): mix from any screen, 2026-12-08 */
+  background: rgb(20, 8, 36); color: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); padding: 8px 10px; border-radius: 4px;
   font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 #mix[hidden] { display: none; }
-#mix .mix-head { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+#mix .mix-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
 #mix .mix-head span { opacity: 0.6; flex: 1; }
+#mix .mix-close { order: -1; margin-left: auto; }
+#mix .mix-head b { order: -3; }
+#mix .mix-head span { order: -2; }
 #mix button { background: var(--bone); color: var(--ink); border: 0; padding: 3px 8px; font: inherit; font-weight: 700; cursor: pointer; }
 #mix button:disabled { opacity: 0.25; cursor: default; }
 #mix button.on { background: var(--red, #c8322a); color: #fff; }
 #mix .mix-note { opacity: 0.6; margin-bottom: 4px; }
 #mix h4 { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bone); }
-#mix label { display: grid; grid-template-columns: 1fr 26px 90px 48px; gap: 6px; align-items: center; margin: 3px 0; }
+#mix label { display: grid; grid-template-columns: minmax(0, 1fr) 26px 90px 48px; gap: 6px; align-items: center; margin: 3px 0; }
 #mix .mix-play { padding: 1px 0; }
 #mix input[type=range] { width: 100%; }
 #mix .mix-val { width: 100%; text-align: right; background: rgba(255, 255, 255, 0.08); color: inherit; border: 1px solid rgba(255, 255, 255, 0.2); padding: 1px 3px; font: inherit; }

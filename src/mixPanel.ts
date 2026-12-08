@@ -6,13 +6,18 @@ import { KNOBS, MIX, importMix, mixChanged, onMixChange, resetMix, setMix } from
  * code plays it); ▶ plays a sound the way the game does. Changes apply live and stay in this browser; Copy / Save
  * export only the knobs you moved, as JSON, and Paste applies one. Send the JSON back and it becomes the defaults.
  */
-export function mountMixPanel(audio: Audio, autopilot?: (on: boolean) => boolean): { toggle(): void; syncAutopilot(on: boolean): void } {
+export function mountMixPanel(audio: Audio, autopilot?: (on: boolean) => boolean): { toggle(): void; open(): void; syncAutopilot(on: boolean): void } {
   const el = document.createElement('div');
   el.id = 'mix';
   el.hidden = true;
   const head = document.createElement('div');
   head.className = 'mix-head';
   head.innerHTML = '<b>MIX</b> <span>(M to hide)</span>';
+  const close = document.createElement('button');
+  close.textContent = '✕';
+  close.title = 'Close (M)';
+  close.className = 'mix-close';
+  close.addEventListener('click', () => (el.hidden = true));
   const btn = (label: string) => {
     const b = document.createElement('button');
     b.textContent = label;
@@ -37,7 +42,7 @@ export function mountMixPanel(audio: Audio, autopilot?: (on: boolean) => boolean
     showAuto(on);
     if (want && !on) flash(auto, 'Go live first');
   });
-  head.append(auto, copy, save, paste, reset);
+  head.append(auto, copy, save, paste, reset, close);
   const note = document.createElement('div');
   note.className = 'mix-note';
   note.textContent = 'dB: 0 is as shipped. Type a value (Enter), or arrow keys on a slider or box (Shift ×10). ▶ plays it like the game does.';
@@ -158,6 +163,9 @@ export function mountMixPanel(audio: Audio, autopilot?: (on: boolean) => boolean
   return {
     toggle() {
       el.hidden = !el.hidden;
+    },
+    open() {
+      el.hidden = false;
     },
     syncAutopilot(on: boolean) {
       showAuto(on);

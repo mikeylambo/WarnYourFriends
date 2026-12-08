@@ -375,7 +375,9 @@ const triggerLog: { t: number; kind: string }[] = [];
 let bot: Bot | null = null;
 const audio = new Audio();
 /** Audio mix panel (M): ?mix=1 or ?playtest=1. Levels live in mix.ts; the panel exports the changed ones as JSON. */
-const MIXPANEL = new URLSearchParams(location.search).has('mix') || new URLSearchParams(location.search).has('playtest');
+// Any screen, no URL flag (2026-12-08, Mike couldn't find it on the plain site): M, or Settings → Audio → Audio Mixer.
+// A playtest tool, like Copy Play Data: hide before release.
+const MIXPANEL = true;
 /** The mix panel's Autopilot drove this broadcast at some point: it never counts (awards, unlocks, board, telemetry). */
 let autopiloted = false;
 const mixPanel = mountMixPanel(audio, (on) => {
@@ -2346,7 +2348,8 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
   if (e.code === 'KeyT' && (PLAYTEST || flags.tune)) tunePanel.toggle();
-  if (e.code === 'KeyM' && MIXPANEL) mixPanel.toggle();
+  // Not while M is bound to a control (Settings → Controls), and never while typing in a field.
+  if (e.code === 'KeyM' && MIXPANEL && !Object.values(settings.keys ?? {}).includes('KeyM') && !(e.target instanceof HTMLInputElement)) mixPanel.toggle();
   // Typing in a field (the leaderboard name): Enter submits that form, nothing else.
   if (e.target instanceof HTMLInputElement) return;
   if (!recapEl.hidden && (e.code === 'Enter' || e.code === 'Space')) {
@@ -2497,6 +2500,7 @@ app = await createGameApp({
           ...(NOBRAKE ? [] : [{ tab: 'controls' as SettingsTab, id: 'wyf-brake', label: `Brake: ${settings.brakeToggle ? 'Toggle' : 'Hold'}`, description: 'Toggle: press once to brake, again to run' }]),
           // Music and effects apart (2026-12-01, RC pass: only master was offered). Select lowers by 10%; 0% wraps to 100%.
           { tab: 'audio', id: 'wyf-music', label: `Music: ${pct(app?.settings.get('musicVolume'))}`, description: 'Select to lower by 10%' },
+          ...(MIXPANEL ? [{ tab: 'audio' as SettingsTab, id: 'wyf-mixer', label: 'Audio Mixer', description: 'Every level as a slider, with Autopilot. M opens it anywhere' }] : []),
           { tab: 'audio', id: 'wyf-sfx', label: `Sound Effects: ${pct(app?.settings.get('sfxVolume'))}`, description: 'Select to lower by 10%' },
           { tab: 'display', id: 'wyf-hudsize', label: `HUD Size: ${Math.round(settings.hudSize * 100)}%` },
           { tab: 'display', id: 'wyf-colors', label: `HUD Colours: ${settings.hudColors === 'network' ? 'Network' : 'WYF 6'}`, description: 'The station\'s purple and cream, or network red, blue and white' },
@@ -2529,6 +2533,10 @@ app = await createGameApp({
         }
         if (id === 'wyf-tips') {
           onboarding.reset();
+          return true;
+        }
+        if (id === 'wyf-mixer') {
+          mixPanel.open();
           return true;
         }
         if (id === 'wyf-playdata') {

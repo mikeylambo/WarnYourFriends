@@ -82,7 +82,6 @@ for (const k of SFX_KINDS) {
 /** Mike's mix, round 1 (2026-12-08, wyf-mix_2.json from the panel): these are now the shipped defaults. */
 const SHIPPED: Record<string, number> = {
   'bus.sfx': 0.5,
-  'music.theme': -40,
   'music.title': 2,
   'amb.sirenWail': 0,
   'sfx.foot': -1.5,
@@ -101,7 +100,8 @@ const SHIPPED: Record<string, number> = {
 };
 for (const k of KNOBS) if (k.id in SHIPPED) k.def = SHIPPED[k.id];
 
-const STORE = 'wyf.mix.v1';
+// v2 (2026-12-08): round 1 became the defaults; v1 still held its -40 run theme (a slip), which would override them.
+const STORE = 'wyf.mix.v2';
 const DEFAULTS: Record<string, number> = {};
 /** Current values, by knob id (and, for kinds without a knob, `sfx.<kind>` stays 0 unless imported). */
 export const MIX: Record<string, number> = {};
