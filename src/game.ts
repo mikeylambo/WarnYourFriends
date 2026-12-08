@@ -3363,6 +3363,10 @@ if (import.meta.env.DEV || import.meta.env.VITE_TEST_HOOK === '1') window.__GAME
   },
   look: () => lighting.mode,
   silhouette,
+  /** The giant's model has loaded (until then nothing of him is drawn: the silhouette test waits for it). */
+  get giantReady() {
+    return giant.model.loaded;
+  },
   headlines: () => news.history.map((h) => ({ t: h.t, kicker: h.kicker, text: h.text, breaking: h.breaking, sources: h.sources.map((e) => e.type) })),
   chyron: () => ({ kicker: chyKicker.textContent, text: chyText.textContent }),
   cutLog: () => cutLog.slice(),

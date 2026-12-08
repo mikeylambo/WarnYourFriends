@@ -16,7 +16,7 @@
  *   5. Phase 0c: night is the default look; event-driven cuts (each cut-away backed
  *      by a Rampage / Heavy / merge trigger, ≥15s apart, none mid-lane-change);
  *      broadcast HUD (LIVE + clock, station bug, chyron from real events);
- *      escort cruisers trailing; silhouette test passes from every angle at
+ *      escort cruisers trailing; silhouette test (4b, fixed moments, median per angle) passes from every angle at
  *      night, dusk and day; Camera cuts: Off holds Chase High; pause menu has the
  *      two new settings.
  */
@@ -261,32 +261,6 @@ try {
     if (active.some((e) => e.gap < 7 - 1e-6)) fail(`a cruiser closed to ${Math.min(...active.map((e) => e.gap)).toFixed(2)}m`);
     else ok(`escort: ${active.length} cruisers trailing at ${active.map((e) => e.gap.toFixed(1) + 'm').join(', ')}`);
 
-    // Phase 0c silhouette test: every angle at night, dusk and day.
-    await page.evaluate(() => window.__GAME.pause());
-    for (const look of ['night', 'dusk', 'day']) {
-      await page.evaluate((l) => window.__GAME.setLook(l), look);
-      for (let a = 0; a < 6; a++) {
-        // Contrast swings with where he is (in a lamp pool, or between two); one frame between pools isn't the
-        // angle's readability. Up to five moments 1s apart (the bot driving), the first that reads counts.
-        let r = null;
-        for (let k = 0; k < 5 && !r?.pass; k++) {
-          if (k) {
-            // Let the broadcast roll on a moment (the presentation only follows the sim on live frames).
-            await page.evaluate((l) => { window.__GAME.setLook(l); window.__GAME.setAngle(0, 1); window.__GAME.resume(); }, look);
-            await page.waitForTimeout(700);
-            await page.evaluate(() => window.__GAME.pause());
-            await page.waitForTimeout(100);
-          }
-          await page.evaluate((i) => window.__GAME.setAngle(i, 1), a);
-          r = await page.evaluate(() => window.__GAME.silhouette());
-        }
-        // Diagnostic: the nearest police car (a dark car beside him is in the surround the contrast is measured against).
-        const near = await page.evaluate(() => { const G = window.__GAME.sim; let m = Infinity; for (const u of G.pursuit.units) if (u.alive && u.solid) m = Math.min(m, Math.hypot(u.s - G.giant.s, u.d - G.giant.d)); return m; });
-        const line = `${look}/${['Chase High', 'Wide Side', 'Long Lens', 'Head-On', 'High Head-On', 'Overhead'][a]}: ${r.heightPx.toFixed(0)}px tall, contrast ${r.contrast.toFixed(2)}:1 (${r.polarity}; giant ${r.giantLuma.toFixed(3)}, surround ${r.surroundLuma.toFixed(3)}), edge ${(r.edgeShare * 100).toFixed(0)}%${near < 12 ? `, police car ${near.toFixed(1)}m away` : ''}`;
-        if (!r.pass) fail(`silhouette ${line}`);
-        else ok(`silhouette ${line}`);
-      }
-    }
     await page.evaluate(() => {
       window.__GAME.setLook(null);
       window.__GAME.setAngle(0, 1);
@@ -304,6 +278,51 @@ try {
     if (s.stats.smashes + s.stats.knocks <= 0) fail('nothing smashed');
     if (s.stats.minSpeed < 2) fail('speed floor violated');
     if (problems.length) fail(`bot run problems:\n    ${problems.join('\n    ')}`);
+    await ctx.close();
+  }
+  // 4b. Phase 0c silhouette test: every angle at night, dusk and day, on fixed moments of a stepped broadcast, so
+  //     every run measures the same frames (2026-12-08: it sampled a real-time bot, and could run before his model
+  //     had loaded, an empty frame: it flaked). One frame can catch him between lamp pools, behind a sign or
+  //     mid-impact, so each angle is judged on its median over the moments, against the thresholds in
+  //     src/render/silhouette.ts (height, 3:1 contrast, 60% of the outline).
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await ctx.newPage();
+    const problems = watch(page);
+    await page.goto(`${URL}?seed=1&bot=1&step=1`);
+    await page.waitForFunction(() => window.__GAME && window.__GAME.started && window.__GAME.giantReady, null, { timeout: 30000 });
+    const MOMENTS = 7;
+    const names = ['Chase High', 'Wide Side', 'Long Lens', 'Head-On', 'High Head-On', 'Overhead'];
+    const res = {};
+    await page.evaluate(() => window.__GAME.step(60 * 20));
+    for (let k = 0; k < MOMENTS; k++) {
+      await page.evaluate(() => window.__GAME.step(60 * 2.5));
+      for (const look of ['night', 'dusk', 'day'])
+        for (let a = 0; a < names.length; a++) {
+          const r = await page.evaluate(async ([l, i]) => {
+            const G = window.__GAME;
+            G.setLook(l);
+            G.setAngle(i, 1);
+            // Two frames: the lights and the spotlight follow him on drawn frames.
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            return G.silhouette();
+          }, [look, a]);
+          (res[`${look}/${a}`] ??= []).push(r);
+        }
+    }
+    const med = (v) => v.slice().sort((p, q) => p - q)[Math.floor(v.length / 2)];
+    for (const look of ['night', 'dusk', 'day'])
+      for (let a = 0; a < names.length; a++) {
+        const rows = res[`${look}/${a}`];
+        const minH = a === 0 ? 48 : 40;
+        const h = med(rows.map((r) => r.heightPx));
+        const c = med(rows.map((r) => r.contrast));
+        const e = med(rows.map((r) => r.edgeShare));
+        const line = `${look}/${names[a]}: median of ${rows.length} moments ${h.toFixed(0)}px tall, contrast ${c.toFixed(2)}:1 (lowest ${Math.min(...rows.map((r) => r.contrast)).toFixed(2)}), edge ${(e * 100).toFixed(0)}%`;
+        if (h >= minH && c >= 3 && e >= 0.6) ok(`silhouette ${line}`);
+        else fail(`silhouette ${line}`);
+      }
+    if (problems.length) fail(`silhouette page problems:\n    ${problems.join('\n    ')}`);
     await ctx.close();
   }
   // 6. Head-On cut-away: lane input follows the screen (A = screen-left = his right while he runs
