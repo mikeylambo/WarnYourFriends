@@ -496,7 +496,34 @@ function telemetryQuit() {
 // Closing the tab mid-broadcast is a quit too (sendBeacon gets it out as the page goes).
 window.addEventListener('pagehide', () => {
   if (!attract && started && !bot && sim.live) telemetryQuit();
+  // Closed in the outro, before the recap (RC 2026-12-08): the finished broadcast still counts.
+  if (!attract && started && endedFor >= 0 && !recapShown) bankBroadcast();
 });
+/** This broadcast's asks, awards and lifetime counts, saved once: at the recap, or as the tab closes before it. */
+let banked = false;
+function bankBroadcast() {
+  if (banked) return;
+  banked = true;
+  // Story: finished asks unlock things (the sim already multiplied the score for traffic mods).
+  newUnlocks = [];
+  modMult = sim.modMult; // the sim banked it when the broadcast ended
+  if (!bot && simOpts.asks) {
+    for (const a of sim.asks.list) if (a.done && !profile.asksDone.includes(a.id)) {
+      profile.asksDone.push(a.id);
+      const u = TUNING.proto.storyAsks.find((x) => x.id === a.id)?.unlock;
+      if (u) newUnlocks.push(u);
+    }
+  }
+  if (run) run.finishSegment(sim.show);
+  // The Local News Awards: this segment's tally (a player's, not the bot's).
+  newAwards = bot
+    ? []
+    : record(profile, { signedOff: sim.show.state === 'cleared', policeWrecked: runStats.crashes, objects: sim.stats.smashes + runStats.crashes, segment: PROTO ? (sim.track.segmentAt(sim.giant.s).district ?? 0) + 1 : run ? run.segment + 1 : 1, runWon: run?.phase === 'won' });
+  // Editions are off (Mike, 2026-11-19): every run is the Evening News.
+  editionUnlocked = -1;
+  saveProfile(profile);
+}
+
 function newRun(seed: number, segment = 0, upgrades: UpgradeId[] = [], levels: Partial<Record<AbilityId, number>> = {}, guided = false) {
   firstCardShown = false;
   // The last run's district card goes (2026-12-01: after a restart it still read "District 2 of 5 · Saltmarsh Bridge":
@@ -531,6 +558,7 @@ function newRun(seed: number, segment = 0, upgrades: UpgradeId[] = [], levels: P
   }
   endedFor = -1;
   recapShown = false;
+  banked = false;
   outro = null;
   document.documentElement.classList.remove('ended');
   hideRecap();
@@ -2752,24 +2780,7 @@ function frame(now: number) {
     if (attract) enterAttract(); // behind the menus: just roll another broadcast
     else {
       lb.segments.push(encodeInputs(inputLog));
-      // Story: finished asks unlock things (the sim already multiplied the score for traffic mods).
-      newUnlocks = [];
-      modMult = sim.modMult; // the sim banked it when the broadcast ended
-      if (!bot && simOpts.asks) {
-        for (const a of sim.asks.list) if (a.done && !profile.asksDone.includes(a.id)) {
-          profile.asksDone.push(a.id);
-          const u = TUNING.proto.storyAsks.find((x) => x.id === a.id)?.unlock;
-          if (u) newUnlocks.push(u);
-        }
-      }
-      if (run) run.finishSegment(sim.show);
-      // The Local News Awards: this segment's tally (a player's, not the bot's).
-      newAwards = bot
-        ? []
-        : record(profile, { signedOff: sim.show.state === 'cleared', policeWrecked: runStats.crashes, objects: sim.stats.smashes + runStats.crashes, segment: PROTO ? (sim.track.segmentAt(sim.giant.s).district ?? 0) + 1 : run ? run.segment + 1 : 1, runWon: run?.phase === 'won' });
-      // Editions are off (Mike, 2026-11-19): every run is the Evening News.
-      editionUnlocked = -1;
-      saveProfile(profile);
+      bankBroadcast();
       if (run?.phase === 'meeting') app?.shell.session.setPhase('playing'); // the run goes on after the meeting
       else {
         app?.shell.session.setPhase('results');
